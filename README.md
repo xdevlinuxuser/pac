@@ -1,5 +1,7 @@
 # pac
 
+![pac logo](logo.png)
+
 One apt-like package command for every OS, written in Rust (zero external crates), plus a shell config setupper for aliases and completions.
 
 ```bash
