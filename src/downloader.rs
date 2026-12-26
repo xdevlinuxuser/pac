@@ -4,16 +4,22 @@
 
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// Serializes terminal writes (spinner frames and child output) so one stream
 /// never overwrites the middle of a line written by the other.
 static TERMINAL: Mutex<()> = Mutex::new(());
+
+/// Timestamp (millis since START) of the last child-output write. The spinner
+/// suppresses its frames when output is flowing so real-time logs stay clean.
+static LAST_OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 pub struct Spinner {
     stop: Arc<AtomicBool>,
@@ -33,14 +39,19 @@ impl Spinner {
             Some(thread::spawn(move || {
                 let mut i = 0usize;
                 while !flag.load(Ordering::Relaxed) {
-                    let frame = FRAMES[i % FRAMES.len()];
-                    {
-                        let _guard = TERMINAL.lock();
-                        eprint!("\r\x1b[36m{frame}\x1b[0m {msg}");
-                        let _ = io::stderr().flush();
+                    let last = LAST_OUTPUT.load(Ordering::Relaxed);
+                    let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+                    let silent_for = now.saturating_sub(last);
+                    if silent_for >= 400 {
+                        let frame = FRAMES[i % FRAMES.len()];
+                        {
+                            let _guard = TERMINAL.lock();
+                            eprint!("\r\x1b[36m{frame}\x1b[0m {msg}");
+                            let _ = io::stderr().flush();
+                        }
+                        i += 1;
                     }
-                    thread::sleep(Duration::from_millis(80));
-                    i += 1;
+                    thread::sleep(Duration::from_millis(200));
                 }
             }))
         } else {
@@ -105,9 +116,8 @@ pub fn run_streaming(mut cmd: Command, verb: &str) -> Result<i32, String> {
         .stderr
         .take()
         .ok_or_else(|| "child has no stderr".to_string())?;
-    let interactive = io::stderr().is_terminal();
-    let out_handle = thread::spawn(move || relay(stdout, false, interactive));
-    let err_handle = thread::spawn(move || relay(stderr, true, interactive));
+    let out_handle = thread::spawn(move || relay(stdout, false));
+    let err_handle = thread::spawn(move || relay(stderr, true));
 
     let status = match child.wait() {
         Ok(status) => status,
@@ -129,7 +139,7 @@ pub fn run_streaming(mut cmd: Command, verb: &str) -> Result<i32, String> {
     Ok(code)
 }
 
-fn relay<R: Read>(reader: R, to_stderr: bool, clear: bool) {
+fn relay<R: Read>(reader: R, to_stderr: bool) {
     let mut reader = BufReader::new(reader);
     let mut line = String::new();
     loop {
@@ -145,9 +155,12 @@ fn relay<R: Read>(reader: R, to_stderr: bool, clear: bool) {
         let _guard = TERMINAL.lock();
         // Clear any spinner frame before writing the child's line so the two
         // never share a row.
-        if clear {
-            eprint!("\r\x1b[2K");
-        }
+        eprint!("\r\x1b[2K");
+        // Record that output is flowing so the spinner suppresses its frames.
+        LAST_OUTPUT.store(
+            START.get_or_init(Instant::now).elapsed().as_millis() as u64,
+            Ordering::Relaxed,
+        );
         if to_stderr {
             let _ = io::stderr().write_all(line.as_bytes());
             let _ = io::stderr().flush();
