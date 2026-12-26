@@ -56,7 +56,13 @@ printf 'FAKE PACMAN: %s\n' "$*"
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&fake_pacman, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        Self { root, home, config_dir, log, fake_pacman }
+        Self {
+            root,
+            home,
+            config_dir,
+            log,
+            fake_pacman,
+        }
     }
 
     fn pac(&self, args: &[&str]) -> Output {
@@ -116,7 +122,10 @@ fn dry_run_prints_command_without_running_it() {
     assert!(out.status.success());
     let printed = h.stdout(&out);
     assert!(printed.contains("fake-pacman"), "{printed}");
-    assert!(printed.trim().ends_with("-S --noconfirm firefox"), "{printed}");
+    assert!(
+        printed.trim().ends_with("-S --noconfirm firefox"),
+        "{printed}"
+    );
     assert!(h.pacman_log().is_empty());
 }
 
@@ -129,7 +138,10 @@ fn install_and_remove_invoke_pacman_with_mapped_flags() {
 
     let out = h.pac(&["remove", "--purge", "-y", "vim"]);
     assert!(out.status.success());
-    assert_eq!(h.pacman_log().lines().nth(1).unwrap(), "-R -n -s --noconfirm vim");
+    assert_eq!(
+        h.pacman_log().lines().nth(1).unwrap(),
+        "-R -n -s --noconfirm vim"
+    );
 }
 
 #[test]
@@ -163,7 +175,11 @@ fn count_returns_installed_package_count() {
 fn history_reads_configured_log() {
     let h = Harness::new();
     let custom_log = h.root.join("custom-pacman.log");
-    fs::write(&custom_log, "[2026-01-01] one\n[2026-01-02] two\n[2026-01-03] three\n").unwrap();
+    fs::write(
+        &custom_log,
+        "[2026-01-01] one\n[2026-01-02] two\n[2026-01-03] three\n",
+    )
+    .unwrap();
     let log_str = custom_log.to_string_lossy().into_owned();
     let out = h.pac_with_env(&["history", "2"], &[("PAC_LOG", &log_str)]);
     assert!(out.status.success());
@@ -189,7 +205,9 @@ fn setup_alias_and_teardown_lifecycle() {
 
     let out = h.pac(&["alias", "add", "aur", "pac --aur"]);
     assert!(out.status.success(), "{}", h.stderr(&out));
-    assert!(fs::read_to_string(&bashrc).unwrap().contains("alias aur='pac --aur'"));
+    assert!(fs::read_to_string(&bashrc)
+        .unwrap()
+        .contains("alias aur='pac --aur'"));
     assert!(fs::read_to_string(h.config_dir.join("config.toml"))
         .unwrap()
         .contains("aur = \"pac --aur\""));
@@ -201,7 +219,11 @@ fn setup_alias_and_teardown_lifecycle() {
     assert!(!content.contains("alias apt='pac'"));
 
     // Generated shell snippets must be valid bash.
-    let check = Command::new("bash").arg("-n").arg(&bashrc).status().unwrap();
+    let check = Command::new("bash")
+        .arg("-n")
+        .arg(&bashrc)
+        .status()
+        .unwrap();
     assert!(check.success());
 
     let out = h.pac(&["alias", "remove", "aur"]);
@@ -227,7 +249,12 @@ fn completion_is_valid_bash_and_registers_aliases() {
         .stdin(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
     assert!(child.wait().unwrap().success());
 }
 
@@ -239,11 +266,17 @@ fn bashrc_block_can_be_sourced() {
     assert!(h.pac(&["setup", "--bashrc", &bashrc_str]).status.success());
     let out = Command::new("bash")
         .args(["--norc", "-c"])
-        .arg(format!("source {bashrc_str} && alias apt && complete -p pac"))
+        .arg(format!(
+            "source {bashrc_str} && alias apt && complete -p pac"
+        ))
         .env("HOME", &h.home)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("alias apt='pac'"));
     assert!(stdout.contains("complete -F _pac_complete pac"));
@@ -254,7 +287,9 @@ fn unknown_commands_and_missing_targets_fail_with_usage_errors() {
     let h = Harness::new();
     assert_eq!(h.pac(&["install"]).status.code(), Some(1));
     assert_eq!(h.pac(&["frobnicate"]).status.code(), Some(1));
-    assert!(h.stderr(&h.pac(&["alias", "add", "sudo"])).contains("reserved"));
+    assert!(h
+        .stderr(&h.pac(&["alias", "add", "sudo"]))
+        .contains("reserved"));
 }
 
 fn non_root_unix() -> bool {
@@ -279,7 +314,11 @@ fn backend_overrides_translate_and_elevate_appropriately() {
     let apt = bin_dir.join("apt");
     let brew = bin_dir.join("brew");
     for script in [&apt, &brew] {
-        fs::write(script, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_PACMAN_LOG\"\n").unwrap();
+        fs::write(
+            script,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_PACMAN_LOG\"\n",
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -364,7 +403,8 @@ fn optional_deps_can_be_included_or_skipped_on_install() {
     let out = h.pac(&["--optional", "all", "install", "firefox"]);
     assert!(out.status.success(), "{}", h.stderr(&out));
     assert!(
-        h.stdout(&out).contains("FAKE PACMAN: -S firefox gtk3 libpulse"),
+        h.stdout(&out)
+            .contains("FAKE PACMAN: -S firefox gtk3 libpulse"),
         "{}",
         h.stdout(&out)
     );
@@ -390,11 +430,18 @@ fn config_controls_optional_deps_mode() {
     let h = Harness::new();
     let out = h.pac(&["config", "set", "optional_deps", "all"]);
     assert!(out.status.success(), "{}", h.stderr(&out));
-    assert_eq!(h.stdout(&h.pac(&["config", "get", "optional_deps"])).trim(), "all");
+    assert_eq!(
+        h.stdout(&h.pac(&["config", "get", "optional_deps"])).trim(),
+        "all"
+    );
 
     let out = h.pac(&["install", "firefox"]);
     assert!(out.status.success(), "{}", h.stderr(&out));
-    assert!(h.stdout(&out).contains("gtk3 libpulse"), "{}", h.stdout(&out));
+    assert!(
+        h.stdout(&out).contains("gtk3 libpulse"),
+        "{}",
+        h.stdout(&out)
+    );
 
     let out = h.pac(&["config", "set", "optional_deps", "bogus"]);
     assert!(!out.status.success());
@@ -433,12 +480,21 @@ fn history_filters_and_stats_and_doctor_work() {
     .unwrap();
     let log_str = custom_log.to_string_lossy().into_owned();
 
-    let out = h.pac_with_env(&["history", "--install", "--grep", "jq"], &[("PAC_LOG", &log_str)]);
+    let out = h.pac_with_env(
+        &["history", "--install", "--grep", "jq"],
+        &[("PAC_LOG", &log_str)],
+    );
     assert!(out.status.success(), "{}", h.stderr(&out));
-    assert_eq!(h.stdout(&out).trim(), "[2026-01-04] [ALPM] installed jq (1.7)");
+    assert_eq!(
+        h.stdout(&out).trim(),
+        "[2026-01-04] [ALPM] installed jq (1.7)"
+    );
 
     let out = h.pac_with_env(&["history", "--remove"], &[("PAC_LOG", &log_str)]);
-    assert_eq!(h.stdout(&out).trim(), "[2026-01-03] [ALPM] removed oldpkg (1.0-1)");
+    assert_eq!(
+        h.stdout(&out).trim(),
+        "[2026-01-03] [ALPM] removed oldpkg (1.0-1)"
+    );
 
     let out = h.pac(&["stats"]);
     assert!(out.status.success(), "{}", h.stderr(&out));
@@ -453,5 +509,80 @@ fn history_filters_and_stats_and_doctor_work() {
     assert!(out.status.success(), "{}", h.stderr(&out));
     let text = h.stdout(&out);
     assert!(text.contains("[ok]   OS / backend"), "{text}");
-    assert!(text.contains("Optional dependency prompts: supported"), "{text}");
+    assert!(
+        text.contains("Optional dependency prompts: supported"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
+fn aur_failure_fixture(h: &Harness) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = h.root.join("aur-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let pacman = r#"#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_PACMAN_LOG"
+case "$*" in
+  *missingpkg*) echo "error: target not found: missingpkg" >&2; exit 1 ;;
+esac
+exit 0
+"#;
+    fs::write(bin.join("pacman"), pacman).unwrap();
+    fs::write(bin.join("git"), "#!/usr/bin/env bash\nexit 0\n").unwrap();
+    fs::write(
+        bin.join("makepkg"),
+        "#!/usr/bin/env bash\necho \"MAKEPKG: $*\" >> \"$FAKE_PACMAN_LOG\"\nexit 0\n",
+    )
+    .unwrap();
+    for name in ["pacman", "git", "makepkg"] {
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    (bin.join("pacman").to_string_lossy().into_owned(), path)
+}
+
+#[cfg(unix)]
+#[test]
+fn install_falls_back_to_aur_when_package_is_not_in_repos() {
+    let h = Harness::new();
+    let (pacman_bin, path) = aur_failure_fixture(&h);
+    let out = h.pac_with_env(
+        &["install", "missingpkg"],
+        &[("PATH", &path), ("PAC_PACMAN_BIN", &pacman_bin)],
+    );
+    assert!(out.status.success(), "{}", h.stderr(&out));
+    let stdout = h.stdout(&out);
+    assert!(
+        stdout.contains("not found in the configured repositories"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("trying the AUR"), "{stdout}");
+    assert!(stdout.contains("Installed missingpkg from AUR"), "{stdout}");
+    assert!(
+        h.pacman_log().contains("MAKEPKG: -si"),
+        "{}",
+        h.pacman_log()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn no_aur_flag_disables_aur_fallback() {
+    let h = Harness::new();
+    let (pacman_bin, path) = aur_failure_fixture(&h);
+    let out = h.pac_with_env(
+        &["--no-aur", "install", "missingpkg"],
+        &[("PATH", &path), ("PAC_PACMAN_BIN", &pacman_bin)],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!h.pacman_log().contains("MAKEPKG"), "{}", h.pacman_log());
+    assert!(
+        h.stderr(&out).contains("install failed"),
+        "{}",
+        h.stderr(&out)
+    );
 }

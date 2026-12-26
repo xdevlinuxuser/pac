@@ -1,6 +1,6 @@
 [package]
 name = "pac"
-version = "0.1.0"
+version = "0.3.2"
 edition = "2021"
 description = "One apt-like package command for every OS, with a shell config setupper"
 license = "MIT"

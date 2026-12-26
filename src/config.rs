@@ -101,10 +101,16 @@ impl Config {
         let mut out = String::from("# Managed by `pac config` / `pac alias`\n");
         out.push_str(&format!("backend = {}\n", toml_string(&self.backend)));
         out.push_str(&format!("aur_helper = {}\n", toml_string(&self.aur_helper)));
-        out.push_str(&format!("optional_deps = {}\n", toml_string(&self.optional_deps)));
+        out.push_str(&format!(
+            "optional_deps = {}\n",
+            toml_string(&self.optional_deps)
+        ));
         out.push_str(&format!("sudo_wrap = {}\n", self.sudo_wrap));
         if let Some(bashrc) = &self.bashrc {
-            out.push_str(&format!("bashrc = {}\n", toml_string(&bashrc.to_string_lossy())));
+            out.push_str(&format!(
+                "bashrc = {}\n",
+                toml_string(&bashrc.to_string_lossy())
+            ));
         }
         if let Some(shell) = &self.shell {
             out.push_str(&format!("shell = {}\n", toml_string(shell)));
@@ -244,7 +250,9 @@ pub fn validate_alias_name(name: &str) -> Result<(), ConfigError> {
 
 pub fn validate_command_name(name: &str) -> Result<(), ConfigError> {
     if name.is_empty()
-        || name.chars().any(|c| c.is_whitespace() || c == '/' || c == ';' || c == '&' || c == '|')
+        || name
+            .chars()
+            .any(|c| c.is_whitespace() || c == '/' || c == ';' || c == '&' || c == '|')
     {
         return Err(ConfigError(format!("invalid command name '{name}'")));
     }
@@ -272,18 +280,19 @@ fn parse_into(text: &str, config: &mut Config) -> Result<(), ConfigError> {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            return Err(ConfigError(format!("expected key = value on line {}", i + 1)));
+            return Err(ConfigError(format!(
+                "expected key = value on line {}",
+                i + 1
+            )));
         };
-        let key = parse_key(key.trim()).ok_or_else(|| {
-            ConfigError(format!("invalid key on line {}: {}", i + 1, key.trim()))
-        })?;
-        let value = parse_value(value.trim()).ok_or_else(|| {
-            ConfigError(format!("invalid value on line {}", i + 1))
-        })?;
+        let key = parse_key(key.trim())
+            .ok_or_else(|| ConfigError(format!("invalid key on line {}: {}", i + 1, key.trim())))?;
+        let value = parse_value(value.trim())
+            .ok_or_else(|| ConfigError(format!("invalid value on line {}", i + 1)))?;
         match section.as_str() {
-            "settings" => config.set(&key, &value).map_err(|e| {
-                ConfigError(format!("line {}: {e}", i + 1))
-            })?,
+            "settings" => config
+                .set(&key, &value)
+                .map_err(|e| ConfigError(format!("line {}: {e}", i + 1)))?,
             "aliases" => {
                 validate_alias_name(&key)
                     .map_err(|e| ConfigError(format!("line {}: {e}", i + 1)))?;
@@ -297,7 +306,10 @@ fn parse_into(text: &str, config: &mut Config) -> Result<(), ConfigError> {
 
 fn parse_key(input: &str) -> Option<String> {
     if let Some(inner) = input.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        if inner.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) && !inner.is_empty()
+        if inner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+            && !inner.is_empty()
         {
             return Some(inner.to_string());
         }
@@ -334,7 +346,9 @@ fn parse_value(input: &str) -> Option<String> {
     }
     if !input.is_empty()
         && (matches!(input, "true" | "false" | "auto" | "paru" | "yay" | "none")
-            || input.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+            || input
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
     {
         return Some(input.to_string());
     }
@@ -388,7 +402,10 @@ mod tests {
         assert_eq!(parsed.bashrc, Some(PathBuf::from("/tmp/custom.zshrc")));
         assert_eq!(parsed.aur_helper, "paru");
         assert!(parsed.sudo_wrap);
-        assert_eq!(parsed.aliases.get("p").map(String::as_str), Some("pac --aur"));
+        assert_eq!(
+            parsed.aliases.get("p").map(String::as_str),
+            Some("pac --aur")
+        );
         assert_eq!(parsed.aliases.get("apt").map(String::as_str), Some("pac"));
     }
 
@@ -409,8 +426,11 @@ mod tests {
 
     #[test]
     fn reports_line_numbers() {
-        let err = parse_into("backend = \"pacman\"\n[aliases]\n123bad = \"pac\"\n", &mut Config::default_at(PathBuf::from("c")))
-            .unwrap_err();
+        let err = parse_into(
+            "backend = \"pacman\"\n[aliases]\n123bad = \"pac\"\n",
+            &mut Config::default_at(PathBuf::from("c")),
+        )
+        .unwrap_err();
         assert!(err.0.contains("line 3"), "{}", err.0);
     }
 }

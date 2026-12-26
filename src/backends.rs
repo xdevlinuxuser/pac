@@ -6,6 +6,7 @@
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::cli::{Cli, Options};
 use crate::config::Config;
@@ -173,10 +174,7 @@ impl Backend {
     /// Command that prints optional dependency / Recommends metadata for a package.
     pub fn optional_info_command(&self, package: &str) -> Option<(String, Vec<String>)> {
         match self.kind {
-            BackendKind::Pacman => Some((
-                self.program.clone(),
-                vec!["-Si".into(), package.into()],
-            )),
+            BackendKind::Pacman => Some((self.program.clone(), vec!["-Si".into(), package.into()])),
             BackendKind::Apt => {
                 let prog = if find_in_path("apt-cache") {
                     "apt-cache"
@@ -185,10 +183,37 @@ impl Backend {
                 };
                 Some((prog.into(), vec!["show".into(), package.into()]))
             }
-            BackendKind::Dnf | BackendKind::Zypper => Some((
-                self.program.clone(),
-                vec!["info".into(), package.into()],
-            )),
+            BackendKind::Dnf | BackendKind::Zypper => {
+                Some((self.program.clone(), vec!["info".into(), package.into()]))
+            }
+            _ => None,
+        }
+    }
+
+    /// Check whether a package exists in the configured repositories.
+    /// Returns `None` when this backend cannot answer the query (for example
+    /// because the repository query tool is unavailable).
+    pub fn package_available(&self, package: &str) -> Option<bool> {
+        match self.kind {
+            BackendKind::Pacman => query_ok(&self.program, &["-Si", package]),
+            BackendKind::Apt => {
+                let prog = if find_in_path("apt-cache") {
+                    "apt-cache"
+                } else {
+                    return None;
+                };
+                query_ok(prog, &["show", package])
+            }
+            BackendKind::Dnf => {
+                if find_in_path("dnf") || self.program == "dnf" || self.program == "yum" {
+                    match query_ok(&self.program, &["-q", "repoquery", "--available", package]) {
+                        Some(found) => Some(found),
+                        None => query_ok(&self.program, &["info", "--available", package]),
+                    }
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -201,9 +226,7 @@ impl Backend {
                 "dpkg-query".into(),
                 vec!["-W".into(), "-f=${Package}\n".into()],
             )),
-            BackendKind::Dnf | BackendKind::Zypper => {
-                Some(("rpm".into(), vec!["-qa".into()]))
-            }
+            BackendKind::Dnf | BackendKind::Zypper => Some(("rpm".into(), vec!["-qa".into()])),
             BackendKind::Apk => Some((self.program.clone(), vec!["info".into()])),
             BackendKind::Xbps => Some(("xbps-query".into(), vec!["-l".into()])),
             _ => None,
@@ -243,13 +266,15 @@ impl Backend {
                 "apt-cache".into(),
                 vec!["rdepends".into(), "--installed".into(), package.into()],
             )),
-            BackendKind::Dnf | BackendKind::Zypper => {
-                Some(("rpm".into(), vec!["-q".into(), "--whatrequires".into(), package.into()]))
-            }
+            BackendKind::Dnf | BackendKind::Zypper => Some((
+                "rpm".into(),
+                vec!["-q".into(), "--whatrequires".into(), package.into()],
+            )),
             BackendKind::Xbps => Some(("xbps-query".into(), vec!["-X".into(), package.into()])),
-            BackendKind::Brew => {
-                Some((self.program.clone(), vec!["uses".into(), "--installed".into(), package.into()]))
-            }
+            BackendKind::Brew => Some((
+                self.program.clone(),
+                vec!["uses".into(), "--installed".into(), package.into()],
+            )),
             _ => None,
         }
     }
@@ -660,7 +685,8 @@ fn zypper(
             b.arg("info").passthrough(flags, pos);
         }
         "list" => {
-            b.args(&["search", "--installed-only"]).passthrough(flags, pos);
+            b.args(&["search", "--installed-only"])
+                .passthrough(flags, pos);
         }
         "clean" => {
             b.arg("clean-cache").passthrough(flags, pos);
@@ -868,9 +894,7 @@ fn winget(
         "list" => {
             b.arg("list").passthrough(flags, pos);
         }
-        "clean" | "autoremove" | "files" | "owns" | "check" => {
-            unsupported("winget", cmd)?
-        }
+        "clean" | "autoremove" | "files" | "owns" | "check" => unsupported("winget", cmd)?,
         "count" => {
             b.arg("list");
             b.kind = Kind::Count;
@@ -923,11 +947,15 @@ fn flatpak(
             b.args(&["list"]).passthrough(flags, pos);
         }
         "clean" => {
-            b.arg("repair").opt(o.force || o.all, "--all").passthrough(flags, pos);
+            b.arg("repair")
+                .opt(o.force || o.all, "--all")
+                .passthrough(flags, pos);
             b.mutating = true;
         }
         "autoremove" => {
-            b.arg("uninstall").args(&["--unused"]).passthrough(flags, pos);
+            b.arg("uninstall")
+                .args(&["--unused"])
+                .passthrough(flags, pos);
             b.mutating = true;
         }
         "files" | "owns" | "check" => unsupported("flatpak", cmd)?,
@@ -1161,9 +1189,7 @@ fn xbps(
         "remove" => {
             require(pos, "remove requires at least one package")?;
             b.aux_program = Some("xbps-remove".into());
-            b.args(y)
-                .opt(o.purge, "-R")
-                .passthrough(flags, pos);
+            b.args(y).opt(o.purge, "-R").passthrough(flags, pos);
             b.mutating = true;
         }
         "update" => {
@@ -1513,8 +1539,7 @@ pub fn detect_os_release() -> String {
 }
 
 pub fn is_termux() -> bool {
-    std::env::var_os("TERMUX_VERSION").is_some()
-        || Path::new("/data/data/com.termux").exists()
+    std::env::var_os("TERMUX_VERSION").is_some() || Path::new("/data/data/com.termux").exists()
 }
 
 fn auto_detect() -> Result<Backend, CommandError> {
@@ -1604,15 +1629,25 @@ fn auto_detect() -> Result<Backend, CommandError> {
     )))
 }
 
+fn query_ok(program: &str, args: &[&str]) -> Option<bool> {
+    if !find_in_path(program) {
+        return None;
+    }
+    Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .map(|s| s.success())
+}
+
 pub fn find_in_path(program: &str) -> bool {
     if program.contains('/') || program.contains('\\') {
         return Path::new(program).is_file();
     }
     std::env::var_os("PATH")
-        .map(|path| {
-            std::env::split_paths(&path)
-                .any(|dir| dir.join(program).is_file())
-        })
+        .map(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
         .unwrap_or(false)
 }
 
@@ -1689,21 +1724,116 @@ mod tests {
             &'static [&'static str],
         );
         let cases: &[Case] = &[
-            (BackendKind::Pacman, "install", &["vim"], "-S --noconfirm", &["-S", "--noconfirm", "vim"]),
-            (BackendKind::Apt, "install", &["vim"], "-y install", &["-y", "install", "vim"]),
-            (BackendKind::Dnf, "install", &["vim"], "-y install", &["-y", "install", "vim"]),
-            (BackendKind::Zypper, "install", &["vim"], "-y install", &["-y", "install", "vim"]),
-            (BackendKind::Apk, "install", &["vim"], "add", &["add", "vim"]),
-            (BackendKind::Brew, "install", &["vim"], "install", &["install", "vim"]),
-            (BackendKind::Winget, "install", &["vim"], "install", &["install", "--accept-package-agreements", "--accept-source-agreements", "--silent", "vim"]),
-            (BackendKind::Scoop, "install", &["vim"], "install", &["install", "vim"]),
-            (BackendKind::Choco, "install", &["vim"], "-y install", &["-y", "install", "vim"]),
-            (BackendKind::FreeBSDPkg, "install", &["vim"], "-y install", &["-y", "install", "vim"]),
-            (BackendKind::Xbps, "install", &["vim"], "-S -y", &["-S", "-y", "vim"]),
-            (BackendKind::Nix, "install", &["vim"], "profile install", &["profile", "install", "vim"]),
+            (
+                BackendKind::Pacman,
+                "install",
+                &["vim"],
+                "-S --noconfirm",
+                &["-S", "--noconfirm", "vim"],
+            ),
+            (
+                BackendKind::Apt,
+                "install",
+                &["vim"],
+                "-y install",
+                &["-y", "install", "vim"],
+            ),
+            (
+                BackendKind::Dnf,
+                "install",
+                &["vim"],
+                "-y install",
+                &["-y", "install", "vim"],
+            ),
+            (
+                BackendKind::Zypper,
+                "install",
+                &["vim"],
+                "-y install",
+                &["-y", "install", "vim"],
+            ),
+            (
+                BackendKind::Apk,
+                "install",
+                &["vim"],
+                "add",
+                &["add", "vim"],
+            ),
+            (
+                BackendKind::Brew,
+                "install",
+                &["vim"],
+                "install",
+                &["install", "vim"],
+            ),
+            (
+                BackendKind::Winget,
+                "install",
+                &["vim"],
+                "install",
+                &[
+                    "install",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                    "--silent",
+                    "vim",
+                ],
+            ),
+            (
+                BackendKind::Scoop,
+                "install",
+                &["vim"],
+                "install",
+                &["install", "vim"],
+            ),
+            (
+                BackendKind::Choco,
+                "install",
+                &["vim"],
+                "-y install",
+                &["-y", "install", "vim"],
+            ),
+            (
+                BackendKind::FreeBSDPkg,
+                "install",
+                &["vim"],
+                "-y install",
+                &["-y", "install", "vim"],
+            ),
+            (
+                BackendKind::Xbps,
+                "install",
+                &["vim"],
+                "-S -y",
+                &["-S", "-y", "vim"],
+            ),
+            (
+                BackendKind::Nix,
+                "install",
+                &["vim"],
+                "profile install",
+                &["profile", "install", "vim"],
+            ),
             (BackendKind::Emerge, "install", &["vim"], "", &["vim"]),
-            (BackendKind::Flatpak, "install", &["org.mozilla.firefox"], "--assumeyes --noninteractive", &["install", "--assumeyes", "--noninteractive", "org.mozilla.firefox"]),
-            (BackendKind::Flatpak, "remove", &["org.mozilla.firefox"], "--assumeyes", &["uninstall", "--assumeyes", "org.mozilla.firefox"]),
+            (
+                BackendKind::Flatpak,
+                "install",
+                &["org.mozilla.firefox"],
+                "--assumeyes --noninteractive",
+                &[
+                    "install",
+                    "--assumeyes",
+                    "--noninteractive",
+                    "org.mozilla.firefox",
+                ],
+            ),
+            (
+                BackendKind::Flatpak,
+                "remove",
+                &["org.mozilla.firefox"],
+                "--assumeyes",
+                &["uninstall", "--assumeyes", "org.mozilla.firefox"],
+            ),
         ];
         for (kind, cmd, raw, _label, expected) in cases {
             let mut o = opts();
@@ -1722,7 +1852,10 @@ mod tests {
         assert!(BackendKind::Brew.refuses_root());
         assert!(!BackendKind::Winget.needs_root());
         assert_eq!(BackendKind::Pacman.log_path(), Some("/var/log/pacman.log"));
-        assert_eq!(BackendKind::Apt.log_path(), Some("/var/log/apt/history.log"));
+        assert_eq!(
+            BackendKind::Apt.log_path(),
+            Some("/var/log/apt/history.log")
+        );
         assert_eq!(BackendKind::Brew.log_path(), None);
     }
 

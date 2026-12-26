@@ -42,8 +42,8 @@ pub fn search_chaotic(term: &str) -> Result<usize, String> {
 pub fn install_chaotic(pkg: &str, noconfirm: bool) -> Result<(), String> {
     ensure_chaotic()?;
     let flag = if noconfirm { "--noconfirm" } else { "" };
-    let code = crate::runner::run_script(&format!("pacman -S {flag} {pkg}"))
-        .map_err(|e| e.to_string())?;
+    let code =
+        crate::runner::run_script(&format!("pacman -S {flag} {pkg}")).map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!("pacman failed to install {pkg} from Chaos-AUR"));
     }

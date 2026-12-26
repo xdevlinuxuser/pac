@@ -38,6 +38,8 @@ pub struct Options {
     pub chaotic: bool,
     /// Interactive install menu.
     pub menu: bool,
+    /// Disable automatic AUR/Chaotic-AUR fallback for missing packages.
+    pub no_aur: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -115,15 +117,16 @@ impl Cli {
                     }
                     "optional" => {
                         idx += 1;
-                        let value = raw
-                            .get(idx)
-                            .ok_or_else(|| ParseError("--optional requires ask|never|all".into()))?;
+                        let value = raw.get(idx).ok_or_else(|| {
+                            ParseError("--optional requires ask|never|all".into())
+                        })?;
                         cli.opts.optional = Some(value.clone());
                     }
                     "no-optional" => cli.opts.optional = Some("never".into()),
                     "with-optional" => cli.opts.optional = Some("all".into()),
                     "chaotic" => cli.opts.chaotic = true,
                     "menu" => cli.opts.menu = true,
+                    "no-aur" => cli.opts.no_aur = true,
                     "grep" => {
                         idx += 1;
                         let value = raw
@@ -131,13 +134,19 @@ impl Cli {
                             .ok_or_else(|| ParseError("--grep requires a pattern".into()))?;
                         cli.opts.grep = Some(value.clone());
                     }
-                    "install" if matches!(cli.subcommand.as_deref(), Some("history") | Some("log")) => {
+                    "install"
+                        if matches!(cli.subcommand.as_deref(), Some("history") | Some("log")) =>
+                    {
                         cli.opts.history_install = true
                     }
-                    "remove" if matches!(cli.subcommand.as_deref(), Some("history") | Some("log")) => {
+                    "remove"
+                        if matches!(cli.subcommand.as_deref(), Some("history") | Some("log")) =>
+                    {
                         cli.opts.history_remove = true
                     }
-                    "upgrade" if matches!(cli.subcommand.as_deref(), Some("history") | Some("log")) => {
+                    "upgrade"
+                        if matches!(cli.subcommand.as_deref(), Some("history") | Some("log")) =>
+                    {
                         cli.opts.history_upgrade = true
                     }
                     _ => cli.args.push(token.clone()),
@@ -225,6 +234,8 @@ pub fn short_help() -> &'static str {
      \x20 -q, --quiet             Pass -q to the backend (less output)\n\
      \x20 -v, --verbose           Print the command being executed\n\
      \x20 --aur                   Use the configured AUR helper (paru/yay)\n\
+     \x20 --no-aur                Do not fall back to AUR/Chaotic-AUR when a package\n\
+     \x20                          is not found in the configured repositories\n\
      \x20 --backend <bin>         Override the detected backend\n\
      \x20 --optional <mode>       Optional deps on install: ask, never, all\n\
      \x20 --with-optional         Shortcut for --optional all\n\
@@ -259,8 +270,11 @@ pub fn command_help(cmd: &str) -> Option<&'static str> {
              which extras to include: `ask` (default on a terminal), `never`, or\n\
              `all`. Use --optional <mode>, --with-optional, --no-optional, or set\n\
              optional_deps in config. -y/--yes skips the prompt.\n\n\
-             Options: -y/--yes, --needed, --asdeps, --asexplicit, --aur,\n\
-             -n/--dry-run, plus any backend-specific flag.",
+             Options: -y/--yes, --needed, --asdeps, --asexplicit, --aur, --no-aur,\n\
+             -n/--dry-run, plus any backend-specific flag.\n\n\
+             If a package is not found in the configured repositories (pacman),\n\
+             pac builds it from the AUR, trying Chaotic-AUR first when it is\n\
+             enabled. Use --no-aur to disable that fallback.",
         ),
         "remove" | "uninstall" => Some(
             "remove [options] <pkgs...>\n\n\

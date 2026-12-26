@@ -86,7 +86,10 @@ pub fn download(url: &str, dest: &str) -> Result<(), String> {
             Ok(())
         }
         Ok(s) => {
-            spinner.stop(Some(&format!("download failed (exit {})", s.code().unwrap_or(1))));
+            spinner.stop(Some(&format!(
+                "download failed (exit {})",
+                s.code().unwrap_or(1)
+            )));
             Err(format!("download failed with status {s}"))
         }
         Err(e) => {

@@ -15,8 +15,7 @@ pub const BEGIN: &str = "# >>> pac setup >>>";
 pub const END: &str = "# >>> pac setup end <<<";
 
 #[cfg(target_os = "linux")]
-const STANDARD_SECURE_PATH: &str =
-    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const STANDARD_SECURE_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shell {
@@ -193,7 +192,9 @@ pub fn render_block(config: &Config, opts: &SetupOptions, shell: Shell) -> Strin
     let mut out = String::new();
     out.push_str(BEGIN);
     out.push('\n');
-    out.push_str("# Managed by `pac setup`. Use `pac alias` / `pac config`, then re-run `pac setup`.\n");
+    out.push_str(
+        "# Managed by `pac setup`. Use `pac alias` / `pac config`, then re-run `pac setup`.\n",
+    );
     if config.aliases.is_empty() {
         out.push_str("# No aliases configured.\n");
     }
@@ -412,12 +413,7 @@ pub fn install_block(rcfile: &Path, block: &str) -> Result<bool, SetupError> {
     let existing = match fs::read_to_string(rcfile) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(SetupError(format!(
-                "cannot read {}: {e}",
-                rcfile.display()
-            )))
-        }
+        Err(e) => return Err(SetupError(format!("cannot read {}: {e}", rcfile.display()))),
     };
 
     let lines: Vec<&str> = existing.lines().collect();
@@ -472,12 +468,7 @@ pub fn remove_block(rcfile: &Path) -> Result<bool, SetupError> {
     let existing = match fs::read_to_string(rcfile) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => {
-            return Err(SetupError(format!(
-                "cannot read {}: {e}",
-                rcfile.display()
-            )))
-        }
+        Err(e) => return Err(SetupError(format!("cannot read {}: {e}", rcfile.display()))),
     };
     let lines: Vec<&str> = existing.lines().collect();
     let (Some(b), Some(e)) = (

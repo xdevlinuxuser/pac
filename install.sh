@@ -27,6 +27,16 @@ detect_arch() {
 OS="$(detect_os)"
 ARCH="$(detect_arch)"
 
+# Show which release we are about to install (falls back to "latest" when the
+# GitHub API is unavailable, e.g. rate-limited or offline).
+VERSION="latest"
+if command -v curl >/dev/null 2>&1; then
+    VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/' || true)"
+elif command -v wget >/dev/null 2>&1; then
+    VERSION="$(wget -qO- "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/' || true)"
+fi
+[ -n "${VERSION:-}" ] || VERSION="latest"
+
 if [ -z "$INSTALL_DIR" ]; then
     if [ "$(id -u 2>/dev/null || echo 1000)" = "0" ]; then
         INSTALL_DIR="/usr/local/bin"
@@ -42,7 +52,7 @@ mkdir -p "$INSTALL_DIR"
 ASSET="${BIN}-${OS}-${ARCH}"
 URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
 
-echo "[pac] Installing ${BIN} (${OS}/${ARCH}) to ${INSTALL_DIR}"
+echo "[pac] Installing ${BIN} ${VERSION} (${OS}/${ARCH}) to ${INSTALL_DIR}"
 if command -v curl >/dev/null 2>&1; then
     curl -fsSL "$URL" -o "${INSTALL_DIR}/${BIN}" 2>/dev/null || DOWNLOAD_FAILED=1
 elif command -v wget >/dev/null 2>&1; then
@@ -73,7 +83,11 @@ case ":${PATH}:" in
     *) export PATH="${INSTALL_DIR}:${PATH}" ;;
 esac
 
-echo "[pac] Installed ${INSTALL_DIR}/${BIN}"
+if "$INSTALL_DIR/${BIN}" --version >/dev/null 2>&1; then
+    echo "[pac] Installed ${BIN} $("$INSTALL_DIR/${BIN}" --version) at ${INSTALL_DIR}/${BIN}"
+else
+    echo "[pac] Installed ${INSTALL_DIR}/${BIN}"
+fi
 echo "[pac] Running pac setup to install aliases + completion..."
 
 if [ "$OS" = "windows" ]; then

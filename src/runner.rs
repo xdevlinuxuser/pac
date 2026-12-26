@@ -7,9 +7,9 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::backends::{find_in_path, Backend, BackendKind, Kind, PackageCommand};
-use crate::downloader;
 use crate::cli::Cli;
 use crate::config::Config;
+use crate::downloader;
 use crate::optional;
 use crate::setup::{self, is_root, shell_quote, Shell};
 
@@ -53,9 +53,7 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
             let selected = optional::select(&deps, &mode, cli).map_err(RunnerError)?;
             args.extend(selected);
         } else if mode == "ask" && !interactive && cli.opts.optional.is_some() && !cli.opts.quiet {
-            eprintln!(
-                "[pac] --optional ask needs an interactive terminal; skipping optional deps"
-            );
+            eprintln!("[pac] --optional ask needs an interactive terminal; skipping optional deps");
         } else if mode == "ask" && cli.opts.dry_run && cli.opts.verbose && !cli.opts.quiet {
             eprintln!("[pac] dry-run: use --with-optional to preview optional deps");
         }
@@ -122,7 +120,11 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
 /// when needed. Returns the exit code.
 pub fn run_script(script: &str) -> Result<i32, RunnerError> {
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
-    let elev = if needs_root { Some(find_elevator()?) } else { None };
+    let elev = if needs_root {
+        Some(find_elevator()?)
+    } else {
+        None
+    };
     let announce = match &elev {
         Some(e) => format!("{e} sh -c {script}"),
         None => script.to_string(),
@@ -140,7 +142,11 @@ pub fn run_script(script: &str) -> Result<i32, RunnerError> {
 /// Prime credentials (prompting for a password first) and announce the command
 /// right before executing it. For elevated commands this ensures the password
 /// prompt appears before the "running" line.
-fn prime_and_announce(elevator: Option<&str>, display: &str, verbose: bool) -> Result<(), RunnerError> {
+fn prime_and_announce(
+    elevator: Option<&str>,
+    display: &str,
+    verbose: bool,
+) -> Result<(), RunnerError> {
     match elevator {
         Some(e) => {
             let is_sudo = std::path::Path::new(e)
@@ -154,9 +160,7 @@ fn prime_and_announce(elevator: Option<&str>, display: &str, verbose: bool) -> R
                     .status()
                     .map_err(|err| RunnerError(format!("cannot run sudo: {err}")))?;
                 if !status.success() {
-                    return Err(RunnerError(
-                        "authentication cancelled or failed".into(),
-                    ));
+                    return Err(RunnerError("authentication cancelled or failed".into()));
                 }
             }
             eprintln!("[pac] running: {display}");
@@ -214,7 +218,11 @@ fn find_elevator() -> Result<String, RunnerError> {
     ))
 }
 
-pub fn show_history(count: usize, default_log: Option<&str>, cli: &Cli) -> Result<i32, RunnerError> {
+pub fn show_history(
+    count: usize,
+    default_log: Option<&str>,
+    cli: &Cli,
+) -> Result<i32, RunnerError> {
     let path = std::env::var_os("PAC_LOG")
         .map(std::path::PathBuf::from)
         .or_else(|| default_log.map(std::path::PathBuf::from))
@@ -228,7 +236,8 @@ pub fn show_history(count: usize, default_log: Option<&str>, cli: &Cli) -> Resul
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(count);
     let grep = cli.opts.grep.as_deref().map(|s| s.to_ascii_lowercase());
-    let filter_by_type = cli.opts.history_install || cli.opts.history_remove || cli.opts.history_upgrade;
+    let filter_by_type =
+        cli.opts.history_install || cli.opts.history_remove || cli.opts.history_upgrade;
 
     for line in &lines[start..] {
         let lower = line.to_ascii_lowercase();
@@ -248,8 +257,7 @@ pub fn show_history(count: usize, default_log: Option<&str>, cli: &Cli) -> Resul
 fn history_matches_type(line: &str, cli: &Cli) -> bool {
     let line = line.to_ascii_lowercase();
     let line = line.as_str();
-    (cli.opts.history_install
-        && (line.contains("install") || line.contains("added:")))
+    (cli.opts.history_install && (line.contains("install") || line.contains("added:")))
         || (cli.opts.history_remove
             && (line.contains("remove") || line.contains("erase") || line.contains("delete")))
         || (cli.opts.history_upgrade && (line.contains("upgrad") || line.contains("update")))
@@ -269,7 +277,10 @@ pub fn show_optional(backend: &Backend, packages: &[String]) -> Result<i32, Runn
     }
     let deps = optional::collect(backend, packages);
     if deps.is_empty() {
-        println!("No optional dependencies found for {}.", packages.join(", "));
+        println!(
+            "No optional dependencies found for {}.",
+            packages.join(", ")
+        );
         return Ok(0);
     }
     println!("Optional dependencies for {}:", packages.join(", "));
@@ -342,7 +353,10 @@ pub fn show_why(backend: &Backend, package: &str) -> Result<i32, RunnerError> {
             .collect(),
     };
     let mut seen = std::collections::BTreeSet::new();
-    let unique: Vec<String> = lines.into_iter().filter(|l| seen.insert(l.clone())).collect();
+    let unique: Vec<String> = lines
+        .into_iter()
+        .filter(|l| seen.insert(l.clone()))
+        .collect();
     if unique.is_empty() {
         println!("No installed packages depend on {package}.");
     } else {
@@ -445,7 +459,11 @@ fn archive_install_kind(
     }
 
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
-    let elev = if needs_root { Some(find_elevator()?) } else { None };
+    let elev = if needs_root {
+        Some(find_elevator()?)
+    } else {
+        None
+    };
     println!("Installing {label} package: {path}");
     let announce = match &elev {
         Some(e) => format!("{e} sh -c {display}"),
@@ -493,11 +511,7 @@ pub fn show_stats(backend: &Backend) -> Result<i32, RunnerError> {
             .map(|v| ("Auto-installed", v.len())),
         _ => None,
     };
-    let cache_bytes: u64 = backend
-        .cache_dirs()
-        .iter()
-        .map(|dir| dir_size(dir))
-        .sum();
+    let cache_bytes: u64 = backend.cache_dirs().iter().map(|dir| dir_size(dir)).sum();
 
     println!("pac stats — {} ({})", backend.kind.label(), backends_os());
     if let Some(n) = installed {
@@ -512,7 +526,8 @@ pub fn show_stats(backend: &Backend) -> Result<i32, RunnerError> {
     println!("Cache size: {}", human_size(cache_bytes));
 
     if let Some((program, args)) = backend.package_sizes_command() {
-        let sizes = parse_package_sizes(backend.kind, &run_text(&program, &args).unwrap_or_default());
+        let sizes =
+            parse_package_sizes(backend.kind, &run_text(&program, &args).unwrap_or_default());
         if !sizes.is_empty() {
             println!("Largest installed packages:");
             for (name, kib) in sizes.into_iter().take(10) {
@@ -547,18 +562,26 @@ pub fn doctor(config: &Config, cli: &Cli) -> Result<i32, RunnerError> {
         backend.program
     ));
     if find_in_path(&backend.program) {
-        ok(&format!("Backend binary '{}' is executable", backend.program));
+        ok(&format!(
+            "Backend binary '{}' is executable",
+            backend.program
+        ));
     } else {
-        warn(&format!("Backend binary '{}' not found in PATH", backend.program));
+        warn(&format!(
+            "Backend binary '{}' not found in PATH",
+            backend.program
+        ));
     }
 
     let shell = Shell::detect(cli.opts.shell.as_deref(), config.shell.as_deref());
     let rcfile = setup::rc_path(config.bashrc.as_deref(), config.bashrc.as_deref(), shell);
-    ok(&format!("Shell: {} (rc: {})", shell.name(), rcfile.display()));
+    ok(&format!(
+        "Shell: {} (rc: {})",
+        shell.name(),
+        rcfile.display()
+    ));
     match fs::read_to_string(&rcfile) {
-        Ok(text) if text.contains(setup::BEGIN) => {
-            ok("Managed pac block present in rc file")
-        }
+        Ok(text) if text.contains(setup::BEGIN) => ok("Managed pac block present in rc file"),
         Ok(_) => warn("No managed pac block in rc file (run `pac setup`)"),
         Err(_) => warn("Shell rc file does not exist yet (run `pac setup`)"),
     }

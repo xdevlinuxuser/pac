@@ -80,7 +80,10 @@ pub fn select(deps: &[OptionalDep], mode: &str, cli: &Cli) -> Result<Vec<String>
         "ask" => {
             if cli.opts.dry_run {
                 if cli.opts.verbose {
-                    eprintln!("[pac] {} optional deps available (dry-run; use --optional all to preview)", candidates.len());
+                    eprintln!(
+                        "[pac] {} optional deps available (dry-run; use --optional all to preview)",
+                        candidates.len()
+                    );
                 }
                 return Ok(Vec::new());
             }
@@ -95,7 +98,9 @@ pub fn select(deps: &[OptionalDep], mode: &str, cli: &Cli) -> Result<Vec<String>
             }
             prompt(&candidates)
         }
-        other => Err(format!("invalid optional_deps mode '{other}' (use ask, never, all)")),
+        other => Err(format!(
+            "invalid optional_deps mode '{other}' (use ask, never, all)"
+        )),
     }
 }
 
@@ -118,16 +123,16 @@ fn prompt(deps: &[&OptionalDep]) -> Result<Vec<String>, String> {
         .read_line(&mut line)
         .map_err(|e| format!("cannot read selection: {e}"))?;
     let picks = parse_selection(&line, deps.len());
-    Ok(picks
-        .into_iter()
-        .map(|i| deps[i].name.clone())
-        .collect())
+    Ok(picks.into_iter().map(|i| deps[i].name.clone()).collect())
 }
 
 /// Parse a selection string into zero-based indices, ignoring invalid tokens.
 pub fn parse_selection(input: &str, count: usize) -> Vec<usize> {
     let trimmed = input.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("n") || trimmed.eq_ignore_ascii_case("none") {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("n")
+        || trimmed.eq_ignore_ascii_case("none")
+    {
         return Vec::new();
     }
     if trimmed.eq_ignore_ascii_case("a") || trimmed.eq_ignore_ascii_case("all") {
@@ -201,11 +206,11 @@ pub(crate) fn collect_field(text: &str, headers: &[&str]) -> Vec<String> {
             let left = line[..colon].trim();
             let looks_like_header = !line.starts_with(char::is_whitespace)
                 && !left.is_empty()
-                && left.chars().all(|c| c.is_ascii_alphabetic() || " /().-".contains(c));
+                && left
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic() || " /().-".contains(c));
             if looks_like_header {
-                collecting = headers
-                    .iter()
-                    .any(|h| left.eq_ignore_ascii_case(h));
+                collecting = headers.iter().any(|h| left.eq_ignore_ascii_case(h));
                 if collecting {
                     let value = line[colon + 1..].trim();
                     if !value.is_empty() {
@@ -266,10 +271,7 @@ pub fn parse_optional_deps(kind: BackendKind, text: &str) -> Vec<OptionalDep> {
                     continue;
                 }
                 let installed = desc.ends_with("[installed]");
-                let desc = desc
-                    .trim_end_matches("[installed]")
-                    .trim()
-                    .to_string();
+                let desc = desc.trim_end_matches("[installed]").trim().to_string();
                 out.push(OptionalDep {
                     name: name.to_string(),
                     description: desc,
@@ -329,7 +331,15 @@ Description: Mozilla Firefox
 ";
         let deps = parse_optional_deps(BackendKind::Apt, text);
         let names: Vec<&str> = deps.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["libgtk-3-0", "libdbus-glib-1-2", "firefox-esr", "fonts-liberation"]);
+        assert_eq!(
+            names,
+            [
+                "libgtk-3-0",
+                "libdbus-glib-1-2",
+                "firefox-esr",
+                "fonts-liberation"
+            ]
+        );
         assert_eq!(deps[0].description, "Recommends");
         assert_eq!(deps[3].description, "Suggests");
     }
@@ -343,7 +353,10 @@ Recommends : git
 Suggests : ctags
 ";
         let deps = parse_optional_deps(BackendKind::Dnf, dnf);
-        assert_eq!(deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["git", "gpm", "ctags"]);
+        assert_eq!(
+            deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+            ["git", "gpm", "ctags"]
+        );
 
         let zypper = "\
 Information for package vim:
@@ -351,7 +364,10 @@ Recommends   : git, curl
 Suggested packages : ctags
 ";
         let deps = parse_optional_deps(BackendKind::Zypper, zypper);
-        assert_eq!(deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["git", "curl", "ctags"]);
+        assert_eq!(
+            deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+            ["git", "curl", "ctags"]
+        );
     }
 
     #[test]

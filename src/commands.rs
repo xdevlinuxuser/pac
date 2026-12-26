@@ -30,15 +30,22 @@ pub fn canonical_subcommand(name: &str) -> &str {
 }
 
 const PACKAGE_COMMANDS: &[&str] = &[
-    "install", "remove", "update", "upgrade", "search", "show", "list", "clean",
-    "autoremove", "files", "owns", "check", "count",
+    "install",
+    "remove",
+    "update",
+    "upgrade",
+    "search",
+    "show",
+    "list",
+    "clean",
+    "autoremove",
+    "files",
+    "owns",
+    "check",
+    "count",
 ];
 
-pub fn build(
-    subcommand: &str,
-    cli: &Cli,
-    config: &Config,
-) -> Result<PackageCommand, CommandError> {
+pub fn build(subcommand: &str, cli: &Cli, config: &Config) -> Result<PackageCommand, CommandError> {
     let cmd = canonical_subcommand(subcommand);
     if !PACKAGE_COMMANDS.contains(&cmd) {
         return Err(CommandError(format!(
@@ -68,7 +75,10 @@ mod tests {
     fn apt_style_mappings_on_pacman() {
         let cases: &[(&[&str], &[&str])] = &[
             (&["install", "firefox"], &["-S", "firefox"]),
-            (&["add", "-y", "--needed", "vim"], &["-S", "--needed", "--noconfirm", "vim"]),
+            (
+                &["add", "-y", "--needed", "vim"],
+                &["-S", "--needed", "--noconfirm", "vim"],
+            ),
             (&["remove", "--purge", "foo"], &["-R", "-n", "-s", "foo"]),
             (&["update"], &["-Sy"]),
             (&["update", "--force", "-y"], &["-Syy", "--noconfirm"]),

@@ -47,7 +47,7 @@ Anything else: `pac --backend <bin>` infers the command style from the executabl
 curl -fsSL https://raw.githubusercontent.com/xdevlinuxuser/pac/main/install.sh | sh
 ```
 
-This downloads a prebuilt binary for your OS/arch (Linux x86_64 today; otherwise builds from source with cargo), installs it to `/usr/local/bin` (when run as root) or `~/.local/bin`, and runs `pac setup` to add the `apt`/`apt-get` aliases and shell completion to your rc file. Reload your shell afterwards (`source ~/.bashrc`, `. ~/.zshrc`, `. ~/.config/fish/config.fish`, or `. $PROFILE`).
+This downloads a prebuilt binary for your OS/arch (Linux x86_64 today; otherwise builds from source with cargo), prints the release version it is installing, installs it to `/usr/local/bin` (when run as root) or `~/.local/bin`, and runs `pac setup` to add the `apt`/`apt-get` aliases and shell completion to your rc file. Reload your shell afterwards (`source ~/.bashrc`, `. ~/.zshrc`, `. ~/.config/fish/config.fish`, or `. $PROFILE`).
 
 ### Cross-platform (any OS with Cargo)
 
@@ -116,6 +116,7 @@ pac flatpak update
 ```
 
 - `pac --aur install <pkg>` prefers a helper (`paru`/`yay`) when present, otherwise builds natively.
+- `pac install <pkg>` on pacman also falls back to the AUR when the package is not found in the repositories (Chaotic-AUR first when enabled); `--no-aur` disables that fallback.
 - AUR installs prefer **Chaotic-AUR** when it's enabled (or with `--chaotic`), falling back to building from the AUR with `git`+`makepkg`; `pac aur search` and `pac chaotic search` cover both sources.
 - `.deb` installs run `dpkg -i` followed by `apt-get install -f -y` to resolve dependencies; they print the full command and run through `sudo`/`doas` when not root.
 - Flatpak apps are installed from the system `flatpak` CLI (Flathub is used by default for `flatpak install`).

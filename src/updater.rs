@@ -52,9 +52,7 @@ pub fn strip_v(tag: &str) -> String {
 
 pub fn needs_update(current: &str, latest: &str) -> bool {
     fn parts(v: &str) -> Vec<u64> {
-        v.split('.')
-            .filter_map(|p| p.parse().ok())
-            .collect()
+        v.split('.').filter_map(|p| p.parse().ok()).collect()
     }
     let a = parts(current);
     let b = parts(latest);
@@ -88,7 +86,9 @@ pub fn self_update(assume_yes: bool) -> Result<bool, String> {
     } else {
         println!("Update pac to {latest_plain}? [Y/n] ");
         let mut line = String::new();
-        std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
         line.trim().is_empty() || line.trim().eq_ignore_ascii_case("y")
     };
     if !answer {
@@ -99,7 +99,12 @@ pub fn self_update(assume_yes: bool) -> Result<bool, String> {
         .assets
         .iter()
         .find(|a| a.name == "pac-linux-x86_64")
-        .or_else(|| release.assets.iter().find(|a| a.name.starts_with("pac-linux")))
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.starts_with("pac-linux"))
+        })
         .ok_or("no Linux binary asset found in release")?;
     let tmp = std::env::temp_dir().join("pac-new-binary");
     let tmp_str = tmp.to_string_lossy().into_owned();

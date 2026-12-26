@@ -13,7 +13,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use backends::Backend;
+use backends::{Backend, BackendKind};
 use cli::{command_help, short_help, Cli, VERSION};
 use config::Config;
 use setup::{rc_path, SetupOptions, Shell};
@@ -101,7 +101,9 @@ fn main() -> ExitCode {
                 .map_err(|e| e.to_string())
         }
         "aur" => match cli.args.first().map(String::as_str) {
-            None | Some("list") => Ok("usage: pac aur search <term> | pac aur install <pkg> [flags]".into()),
+            None | Some("list") => {
+                Ok("usage: pac aur search <term> | pac aur install <pkg> [flags]".into())
+            }
             Some("search") => match cli.args.get(1) {
                 Some(term) => {
                     let include_chaotic = cli.opts.chaotic || aur::chaotic_enabled();
@@ -123,7 +125,9 @@ fn main() -> ExitCode {
                 }
                 None => Err("aur install requires a package name".into()),
             },
-            Some(other) => Err(format!("unknown aur subcommand '{other}' (use search or install)")),
+            Some(other) => Err(format!(
+                "unknown aur subcommand '{other}' (use search or install)"
+            )),
         },
         "flatpak" => {
             // `pac flatpak <install|search|list|update|remove> <app...>`
@@ -136,7 +140,9 @@ fn main() -> ExitCode {
                 Some("update") | Some("upgrade") => "update",
                 Some("remove") | Some("uninstall") => "remove",
                 Some(other) => return fail(&format!("unknown flatpak subcommand '{other}'")),
-                None => return fail("usage: pac flatpak <install|search|list|update|remove> <app>"),
+                None => {
+                    return fail("usage: pac flatpak <install|search|list|update|remove> <app>")
+                }
             };
             let mut flatpak_cli = cli.clone();
             flatpak_cli.opts.backend = Some("flatpak".into());
@@ -152,7 +158,10 @@ fn main() -> ExitCode {
         "self-update" | "update-pac" => updater::self_update(cli.opts.yes)
             .map(|updated| {
                 if updated {
-                    format!("pac updated to {} (restart to use it)", updater::current_version())
+                    format!(
+                        "pac updated to {} (restart to use it)",
+                        updater::current_version()
+                    )
                 } else {
                     String::new()
                 }
@@ -242,8 +251,20 @@ fn interactive_menu(pkgs: &[String]) -> Result<Vec<String>, String> {
 }
 
 const CROSS_PLATFORM: &[&str] = &[
-    "firefox", "code", "cursor", "discord", "spotify", "slack", "vlc", "obs-studio", "steam",
-    "docker-desktop", "libreoffice", "thunderbird", "gimp", "inkscape",
+    "firefox",
+    "code",
+    "cursor",
+    "discord",
+    "spotify",
+    "slack",
+    "vlc",
+    "obs-studio",
+    "steam",
+    "docker-desktop",
+    "libreoffice",
+    "thunderbird",
+    "gimp",
+    "inkscape",
 ];
 
 /// If a package exists in both the native backend and Flatpak, ask which to use.
@@ -300,27 +321,24 @@ fn maybe_prompt_flatpak(cli: &Cli) -> Result<Option<Cli>, String> {
 }
 
 /// Default package-command dispatch, including .deb and native AUR handling.
-fn run_package_command(
-    subcommand: &str,
-    cli: &Cli,
-    config: &Config,
-) -> Result<String, String> {
+fn run_package_command(subcommand: &str, cli: &Cli, config: &Config) -> Result<String, String> {
     if subcommand == "update" {
         // Offer to update pac itself before refreshing packages.
         if let Ok(release) = updater::latest_release() {
             let latest = updater::strip_v(&release.tag);
             if updater::needs_update(&updater::current_version(), &latest)
                 && (cli.opts.yes || std::io::stdout().is_terminal())
-                    && (cli.opts.yes || {
-                        print!("[pac] new pac {latest} available; update it now? [Y/n] ");
-                        use std::io::Write;
-                        let mut line = String::new();
-                        let _ = std::io::stdout().flush();
-                        let _ = std::io::stdin().read_line(&mut line);
-                        line.trim().is_empty() || line.trim().eq_ignore_ascii_case("y")
-                    }) {
-                        let _ = updater::self_update(true);
-                    }
+                && (cli.opts.yes || {
+                    print!("[pac] new pac {latest} available; update it now? [Y/n] ");
+                    use std::io::Write;
+                    let mut line = String::new();
+                    let _ = std::io::stdout().flush();
+                    let _ = std::io::stdin().read_line(&mut line);
+                    line.trim().is_empty() || line.trim().eq_ignore_ascii_case("y")
+                })
+            {
+                let _ = updater::self_update(true);
+            }
         }
     }
 
@@ -333,11 +351,19 @@ fn run_package_command(
         for p in &pkgs {
             aur::install_chaotic(p, true).map_err(|e| e.to_string())?;
         }
-        return Ok(format!("chaotic install exit code: 0 ({} package(s))", pkgs.len()));
+        return Ok(format!(
+            "chaotic install exit code: 0 ({} package(s))",
+            pkgs.len()
+        ));
     }
 
     if cli.opts.menu && subcommand == "install" {
-        let pkgs: Vec<String> = cli.args.iter().filter(|a| !a.starts_with('-')).cloned().collect();
+        let pkgs: Vec<String> = cli
+            .args
+            .iter()
+            .filter(|a| !a.starts_with('-'))
+            .cloned()
+            .collect();
         if pkgs.is_empty() {
             return Err("install --menu requires package names".into());
         }
@@ -394,6 +420,45 @@ fn run_package_command(
         return Ok(String::new());
     }
     let built = commands::build(subcommand, cli, config).map_err(|e| e.to_string())?;
+    if subcommand == "install" {
+        let code = runner::run(&built, cli, config).map_err(|e| e.to_string())?;
+        if code == 0 {
+            return Ok(String::new());
+        }
+        let can_fallback =
+            !cli.opts.no_aur && !cli.opts.aur && built.backend == BackendKind::Pacman;
+        if !can_fallback {
+            return Err(format!(
+                "install failed with exit code {code}; see the error above"
+            ));
+        }
+        let backend = Backend::new(built.backend, built.program.clone());
+        let missing: Vec<String> = built
+            .install_targets
+            .iter()
+            .filter(|p| backend.package_available(p) == Some(false))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return Err(format!(
+                "install failed with exit code {code}; see the error above"
+            ));
+        }
+        println!(
+            "[pac] not found in the configured repositories: {}",
+            missing.join(", ")
+        );
+        println!("[pac] trying the AUR (Chaotic-AUR first when enabled)...");
+        for pkg in missing {
+            aur::install(
+                &pkg,
+                cli.opts.yes,
+                cli.opts.chaotic || aur::chaotic_enabled(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        return Ok(String::new());
+    }
     runner::run(&built, cli, config)
         .map(|_| String::new())
         .map_err(|e| e.to_string())
@@ -555,12 +620,20 @@ fn cmd_setup(cli: &Cli, config: &mut Config) -> Result<String, String> {
     let mut notes = Vec::new();
     if opts.completion {
         let path = setup::write_completion(config, shell).map_err(|e| e.to_string())?;
-        notes.push(format!("Wrote {} completion to {}", shell.name(), path.display()));
+        notes.push(format!(
+            "Wrote {} completion to {}",
+            shell.name(),
+            path.display()
+        ));
     }
     let changed = setup::install_block(&rcfile, &block).map_err(|e| e.to_string())?;
     notes.push(format!(
         "{} {}",
-        if changed { "Updated" } else { "Already up to date:" },
+        if changed {
+            "Updated"
+        } else {
+            "Already up to date:"
+        },
         rcfile.display()
     ));
     let reload = match shell {
@@ -633,10 +706,13 @@ fn cmd_alias(cli: &Cli, config: &mut Config) -> Result<String, String> {
                 "{} alias {name} = {target}",
                 if replaced { "Updated" } else { "Added" }
             );
-            match apply_block(config, &SetupOptions {
-                completion: true,
-                ..Default::default()
-            }) {
+            match apply_block(
+                config,
+                &SetupOptions {
+                    completion: true,
+                    ..Default::default()
+                },
+            ) {
                 Ok(_) => out.push_str("\nReload your shell config to activate."),
                 Err(e) => out.push_str(&format!("\nWarning: could not update shell config: {e}")),
             }
@@ -649,20 +725,26 @@ fn cmd_alias(cli: &Cli, config: &mut Config) -> Result<String, String> {
             }
             config.save().map_err(|e| e.to_string())?;
             let mut out = format!("Removed alias {name}");
-            match apply_block(config, &SetupOptions {
-                completion: true,
-                ..Default::default()
-            }) {
+            match apply_block(
+                config,
+                &SetupOptions {
+                    completion: true,
+                    ..Default::default()
+                },
+            ) {
                 Ok(_) => out.push_str("\nReload your shell config to activate."),
                 Err(e) => out.push_str(&format!("\nWarning: could not update shell config: {e}")),
             }
             Ok(out)
         }
         Some("apply") => {
-            apply_block(config, &SetupOptions {
-                completion: true,
-                ..Default::default()
-            })?;
+            apply_block(
+                config,
+                &SetupOptions {
+                    completion: true,
+                    ..Default::default()
+                },
+            )?;
             Ok("Updated shell config. Reload it to activate.".into())
         }
         Some(other) => Err(format!(
@@ -698,8 +780,14 @@ fn cmd_config(cli: &Cli, config: &mut Config) -> Result<String, String> {
                 .ok_or_else(|| format!("unknown setting '{key}'"))
         }
         Some("set") => {
-            let key = cli.args.get(1).ok_or("usage: pac config set <key> <value>")?;
-            let value = cli.args.get(2).ok_or("usage: pac config set <key> <value>")?;
+            let key = cli
+                .args
+                .get(1)
+                .ok_or("usage: pac config set <key> <value>")?;
+            let value = cli
+                .args
+                .get(2)
+                .ok_or("usage: pac config set <key> <value>")?;
             let old_bashrc = if key == "bashrc" {
                 config.bashrc.clone()
             } else {
@@ -716,10 +804,13 @@ fn cmd_config(cli: &Cli, config: &mut Config) -> Result<String, String> {
                 }
             }
             if matches!(key.as_str(), "sudo_wrap" | "shell") {
-                if let Err(e) = apply_block(config, &SetupOptions {
-                    completion: true,
-                    ..Default::default()
-                }) {
+                if let Err(e) = apply_block(
+                    config,
+                    &SetupOptions {
+                        completion: true,
+                        ..Default::default()
+                    },
+                ) {
                     out.push_str(&format!("\nWarning: could not update shell config: {e}"));
                 }
             }
