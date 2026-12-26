@@ -6,6 +6,7 @@ mod config;
 mod downloader;
 mod optional;
 mod runner;
+mod release;
 mod setup;
 mod updater;
 
@@ -167,6 +168,7 @@ fn main() -> ExitCode {
                 }
             })
             .map_err(|e| e.to_string()),
+        "release" => release::run(&cli.args, cli.opts.dry_run, cli.opts.yes),
         "chaotic" => run_chaotic(&cli, &config),
         "optional" => {
             let backend = match Backend::resolve(&config, &cli) {
