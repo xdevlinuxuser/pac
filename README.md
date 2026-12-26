@@ -114,6 +114,26 @@ pac flatpak update
 - Flatpak apps are installed from the system `flatpak` CLI (Flathub is used by default for `flatpak install`).
 - Downloads and long operations show an animated braille spinner/progress bar on stderr (curl/wget based; no TLS implementation needed).
 
+## Archives, self-update, Chaos-AUR and menus
+
+```bash
+pac install ./app.rpm                 # rpm -Uvh or dnf install (auto-detected)
+pac install ./app.deb                 # dpkg -i + apt-get -f install
+pac install ./app.pkg.tar.zst         # pacman -U
+pac install --menu firefox code discord   # interactive multi-select menu
+pac chaotic enable                    # add Chaos-AUR repo + sync (Arch)
+pac chaotic install some-chaotic-pkg  # ensure repo, then pacman -S
+pac self-update                       # check GitHub Releases and update pac
+pac update                            # also offers to update pac itself
+```
+
+- Archive installs show a spinner/progress and print the exact command; `.rpm` uses `dnf install` when available, otherwise `rpm -Uvh`; `.pkg.tar.*` uses `pacman -U`; `.deb` uses `dpkg -i` + dependency repair.
+- `pac self-update` queries the GitHub API for the latest release, asks for confirmation, and replaces the running binary (backing up the old one to `pac.bak`).
+- `pac update` checks for a newer `pac` first and offers to update it before refreshing packages.
+- `pac install --menu` lists the requested packages with numbers so you can pick a subset before installing.
+- `pac --chaotic install <pkg>` enables Chaos-AUR (adds `/etc/pacman.d/chaotic.conf`, syncs) and installs via pacman.
+- When a package (e.g. firefox, code, discord) exists both natively and in Flatpak, `pac install` asks which one to use on a terminal.
+
 ## Optional dependencies (interactive)
 
 Before installing, `pac` looks up the target's optional dependencies (pacman `Optional Deps`, apt `Recommends`/`Suggests`, dnf/zypper `Recommends`), filters out anything already installed, and asks which extras you want:

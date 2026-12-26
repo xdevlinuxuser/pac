@@ -7,7 +7,9 @@ mod downloader;
 mod optional;
 mod runner;
 mod setup;
+mod updater;
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -143,6 +145,16 @@ fn main() -> ExitCode {
                 .map(|_| String::new())
                 .map_err(|e| e.to_string())
         }
+        "self-update" | "update-pac" => updater::self_update(cli.opts.yes)
+            .map(|updated| {
+                if updated {
+                    format!("pac updated to {} (restart to use it)", updater::current_version())
+                } else {
+                    String::new()
+                }
+            })
+            .map_err(|e| e.to_string()),
+        "chaotic" => run_chaotic(&cli, &config),
         "optional" => {
             let backend = match Backend::resolve(&config, &cli) {
                 Ok(b) => b,
@@ -208,21 +220,159 @@ fn main() -> ExitCode {
     }
 }
 
+/// Interactive numbered menu for installing multiple packages.
+fn interactive_menu(pkgs: &[String]) -> Result<Vec<String>, String> {
+    println!("Select packages to install (numbers/ranges, 'a' all, Enter none):");
+    for (i, p) in pkgs.iter().enumerate() {
+        println!("  [{}] {p}", i + 1);
+    }
+    print!("> ");
+    use std::io::Write;
+    std::io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let picks = optional::parse_selection(&line, pkgs.len());
+    Ok(picks.into_iter().map(|i| pkgs[i].clone()).collect())
+}
+
+const CROSS_PLATFORM: &[&str] = &[
+    "firefox", "code", "cursor", "discord", "spotify", "slack", "vlc", "obs-studio", "steam",
+    "docker-desktop", "libreoffice", "thunderbird", "gimp", "inkscape",
+];
+
+/// If a package exists in both the native backend and Flatpak, ask which to use.
+fn maybe_prompt_flatpak(cli: &Cli) -> Result<Option<Cli>, String> {
+    if cli.opts.chaotic || cli.opts.menu {
+        return Ok(None);
+    }
+    if !downloader::command_exists("flatpak") {
+        return Ok(None);
+    }
+    if cli.opts.backend.is_some() {
+        return Ok(None);
+    }
+    let pkgs: Vec<&str> = cli
+        .args
+        .iter()
+        .map(|s| s.as_str())
+        .filter(|s| !s.starts_with('-'))
+        .collect();
+    if pkgs.len() != 1 {
+        return Ok(None);
+    }
+    let pkg = pkgs[0];
+    if !CROSS_PLATFORM.iter().any(|c| c.eq_ignore_ascii_case(pkg)) {
+        return Ok(None);
+    }
+    if cli.opts.dry_run || cli.opts.yes {
+        return Ok(None);
+    }
+    if !std::io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    let backend = Backend::resolve(
+        &Config::default_at(std::path::PathBuf::from("/tmp/pac/config.toml")),
+        cli,
+    )
+    .map(|b| b.kind.label().to_string())
+    .unwrap_or_else(|_| "native".to_string());
+    println!("[pac] '{pkg}' is available both natively and via Flatpak.");
+    print!("Install via {backend} (Enter) or flatpak (f) [default {backend}]: ");
+    use std::io::Write;
+    std::io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let answer = line.trim().to_ascii_lowercase();
+    if answer == "f" {
+        let mut forced = cli.clone();
+        forced.opts.backend = Some("flatpak".into());
+        return Ok(Some(forced));
+    }
+    Ok(None)
+}
+
 /// Default package-command dispatch, including .deb and native AUR handling.
 fn run_package_command(
     subcommand: &str,
     cli: &Cli,
     config: &Config,
 ) -> Result<String, String> {
+    if subcommand == "update" {
+        // Offer to update pac itself before refreshing packages.
+        if let Ok(release) = updater::latest_release() {
+            let latest = updater::strip_v(&release.tag);
+            if updater::needs_update(&updater::current_version(), &latest)
+                && (cli.opts.yes || std::io::stdout().is_terminal())
+                    && (cli.opts.yes || {
+                        print!("[pac] new pac {latest} available; update it now? [Y/n] ");
+                        use std::io::Write;
+                        let mut line = String::new();
+                        let _ = std::io::stdout().flush();
+                        let _ = std::io::stdin().read_line(&mut line);
+                        line.trim().is_empty() || line.trim().eq_ignore_ascii_case("y")
+                    }) {
+                        let _ = updater::self_update(true);
+                    }
+        }
+    }
+
+    if cli.opts.chaotic && subcommand == "install" {
+        let pkgs: Vec<&String> = cli.args.iter().filter(|a| !a.starts_with('-')).collect();
+        if pkgs.is_empty() {
+            return Err("chaotic install requires at least one package".into());
+        }
+        ensure_chaotic()?;
+        let script = format!(
+            "pacman -S --noconfirm {}",
+            pkgs.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" ")
+        );
+        let code = runner::run_script(&script).map_err(|e| e.to_string())?;
+        return Ok(format!("chaotic install exit code: {code}"));
+    }
+
+    if cli.opts.menu && subcommand == "install" {
+        let pkgs: Vec<String> = cli.args.iter().filter(|a| !a.starts_with('-')).cloned().collect();
+        if pkgs.is_empty() {
+            return Err("install --menu requires package names".into());
+        }
+        let selected = interactive_menu(&pkgs)?;
+        if selected.is_empty() {
+            return Ok("nothing selected".into());
+        }
+        let mut menu_cli = cli.clone();
+        menu_cli.args = selected.clone();
+        let built = commands::build(subcommand, &menu_cli, config).map_err(|e| e.to_string())?;
+        return runner::run(&built, &menu_cli, config)
+            .map(|_| String::new())
+            .map_err(|e| e.to_string());
+    }
+
     if subcommand == "install" {
-        let deb = cli
-            .args
-            .iter()
-            .find(|a| a.ends_with(".deb") || (a.starts_with("http") && a.ends_with(".deb")));
-        if let Some(pkg) = deb {
-            let code = runner::deb_install(pkg, cli.opts.yes, cli.opts.dry_run)
+        if let Some(forced) = maybe_prompt_flatpak(cli)? {
+            return run_package_command(subcommand, &forced, config);
+        }
+        let archive = cli.args.iter().find(|a| {
+            let l = a.to_ascii_lowercase();
+            l.ends_with(".deb")
+                || l.ends_with(".rpm")
+                || l.ends_with(".pkg.tar.zst")
+                || l.ends_with(".pkg.tar.xz")
+                || l.ends_with(".pkg.tar.gz")
+                || (a.starts_with("http")
+                    && (l.ends_with(".deb")
+                        || l.ends_with(".rpm")
+                        || l.ends_with(".pkg.tar.zst")
+                        || l.ends_with(".pkg.tar.xz")
+                        || l.ends_with(".pkg.tar.gz")))
+        });
+        if let Some(pkg) = archive {
+            let code = runner::archive_install(pkg, cli.opts.yes, cli.opts.dry_run)
                 .map_err(|e| e.to_string())?;
-            return Ok(format!("deb install exit code: {code}"));
+            return Ok(format!("archive install exit code: {code}"));
         }
     }
     if cli.opts.aur && subcommand == "install" && backends::aur_helper_available().is_none() {
@@ -244,6 +394,46 @@ fn run_package_command(
     runner::run(&built, cli, config)
         .map(|_| String::new())
         .map_err(|e| e.to_string())
+}
+
+const CHAOTIC_CONF: &str = "[chaotic]\nSigLevel = PackageRequired\nServer = https://chaotic.cx/$arch/chaotic/packages\n";
+
+fn ensure_chaotic() -> Result<(), String> {
+    if !downloader::command_exists("pacman") {
+        return Err("Chaotic-AUR is only available on Arch-based systems".into());
+    }
+    let script = format!(
+        "mkdir -p /etc/pacman.d && printf '%s' '{CHAOTIC_CONF}' > /etc/pacman.d/chaotic.conf && \
+         pacman-key --recv-key 305C1E8F6B1E2B6B 2>/dev/null; pacman -Sy"
+    );
+    runner::run_script(&script).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn run_chaotic(cli: &Cli, _config: &Config) -> Result<String, String> {
+    let sub = cli.args.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "enable" => {
+            ensure_chaotic()?;
+            Ok("Chaotic-AUR enabled (repo added and sync started).".into())
+        }
+        "install" => {
+            let pkg = cli
+                .args
+                .get(1)
+                .ok_or("chaotic install requires a package name")?;
+            ensure_chaotic()?;
+            let noconfirm = cli.opts.yes;
+            let code = runner::run_script(&format!(
+                "pacman -S {} {}",
+                pkg,
+                if noconfirm { "--noconfirm" } else { "" }
+            ))
+            .map_err(|e| e.to_string())?;
+            Ok(format!("chaotic install exit code: {code}"))
+        }
+        _ => Ok("usage: pac chaotic enable | pac chaotic install <pkg>".into()),
+    }
 }
 
 fn fail(message: &str) -> ExitCode {

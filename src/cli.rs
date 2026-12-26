@@ -34,6 +34,10 @@ pub struct Options {
     pub history_install: bool,
     pub history_remove: bool,
     pub history_upgrade: bool,
+    /// Use Chaos-AUR repository for installation.
+    pub chaotic: bool,
+    /// Interactive install menu.
+    pub menu: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -118,6 +122,8 @@ impl Cli {
                     }
                     "no-optional" => cli.opts.optional = Some("never".into()),
                     "with-optional" => cli.opts.optional = Some("all".into()),
+                    "chaotic" => cli.opts.chaotic = true,
+                    "menu" => cli.opts.menu = true,
                     "grep" => {
                         idx += 1;
                         let value = raw
@@ -197,7 +203,11 @@ pub fn short_help() -> &'static str {
      \x20 stats               Installed counts, orphans and cache size
      \x20 aur search <t>     Search the Arch User Repository
      \x20 aur install <pkg>  Build/install an AUR package with git+makepkg
-     \x20 flatpak <cmd>      Install/search/list/update flatpak apps (Flathub)\n\
+     \x20 flatpak <cmd>      Install/search/list/update flatpak apps (Flathub)
+     \x20 self-update       Check GitHub Releases and update pac itself
+     \x20 chaotic enable    Enable Chaos-AUR repository (Arch)
+     \x20 chaotic install P Install a package from Chaos-AUR
+     \x20 install --menu    Pick packages interactively before installing\n\
      \x20 doctor              Environment health check\n\
      \x20 status              Show detected OS, backend and shell\n\n\
      Shell config setup:\n\

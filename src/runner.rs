@@ -117,11 +117,49 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
         return Ok(0);
     }
 
-    let status = Command::new(&program)
-        .args(&args)
+    run_animated(&program, &args, verb_for(cmd))
+}
+
+/// Run a privileged shell script (used by setup/chaotic helpers), elevating
+/// when needed. Returns the exit code.
+pub fn run_script(script: &str) -> Result<i32, RunnerError> {
+    let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
+    let elev = if needs_root { Some(find_elevator()?) } else { None };
+    let args: Vec<String> = vec!["-c".into(), script.to_string()];
+    let out = match &elev {
+        Some(e) => Command::new(e).arg("sh").args(&args).status(),
+        None => Command::new("sh").args(&args).status(),
+    }
+    .map_err(|e| RunnerError(format!("cannot run script: {e}")))?;
+    Ok(exit_code(out.code()))
+}
+
+fn verb_for(cmd: &PackageCommand) -> &'static str {
+    let joined = cmd.args.join(" ");
+    if joined.contains("install") || joined.contains(" -S") || joined.contains(" add") {
+        "Installing"
+    } else if joined.contains("remove") || joined.contains(" -R") || joined.contains(" purge") {
+        "Removing"
+    } else if joined.contains("upgrade") || joined.contains(" -Syu") || joined.contains(" -Syu") {
+        "Upgrading"
+    } else {
+        "Running"
+    }
+}
+
+fn run_animated(program: &str, args: &[String], verb: &str) -> Result<i32, RunnerError> {
+    let mut spinner = downloader::Spinner::start(verb);
+    let out = Command::new(program)
+        .args(args)
         .status()
         .map_err(|e| RunnerError(format!("cannot run {program}: {e}")))?;
-    Ok(exit_code(status.code()))
+    let code = exit_code(out.code());
+    if code == 0 {
+        spinner.stop(Some(&format!("{verb} done")));
+    } else {
+        spinner.stop(Some("failed"));
+    }
+    Ok(code)
 }
 
 fn find_elevator() -> Result<String, RunnerError> {
@@ -280,16 +318,52 @@ pub fn show_why(backend: &Backend, package: &str) -> Result<i32, RunnerError> {
     Ok(0)
 }
 
-/// Install a local `.deb` (or download one from a URL) via dpkg, then resolve
-/// dependencies with apt-get. Returns the process exit code.
-pub fn deb_install(target: &str, noconfirm: bool, dry_run: bool) -> Result<i32, RunnerError> {
-    let local = std::env::temp_dir()
-        .join(format!("pac-deb-{}", std::process::id()));
+/// Install a local archive (.deb, .rpm, .pkg.tar.zst/.xz/.gz) or download it
+/// from a URL, using the platform's package tooling, with progress animations.
+pub fn archive_install(target: &str, noconfirm: bool, dry_run: bool) -> Result<i32, RunnerError> {
+    let lower = target.to_ascii_lowercase();
+    let kind = if lower.ends_with(".deb") {
+        ArchiveKind::Deb
+    } else if lower.ends_with(".rpm") {
+        ArchiveKind::Rpm
+    } else if lower.ends_with(".pkg.tar.zst")
+        || lower.ends_with(".pkg.tar.xz")
+        || lower.ends_with(".pkg.tar.gz")
+        || lower.ends_with(".pkg.tar")
+    {
+        ArchiveKind::Arch
+    } else {
+        return Err(RunnerError(format!(
+            "unsupported package archive (expected .deb/.rpm/.pkg.tar.zst/.xz/.gz): {target}"
+        )));
+    };
+    archive_install_kind(target, kind, noconfirm, dry_run)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArchiveKind {
+    Deb,
+    Rpm,
+    Arch,
+}
+
+fn archive_install_kind(
+    target: &str,
+    kind: ArchiveKind,
+    noconfirm: bool,
+    dry_run: bool,
+) -> Result<i32, RunnerError> {
+    let ext = match kind {
+        ArchiveKind::Deb => "deb",
+        ArchiveKind::Rpm => "rpm",
+        ArchiveKind::Arch => "pkg.tar.zst",
+    };
+    let local = std::env::temp_dir().join(format!("pac-archive-{}", std::process::id()));
     fs::create_dir_all(&local).map_err(|e| RunnerError(e.to_string()))?;
     let archive;
     let path: String;
     if target.starts_with("http://") || target.starts_with("https://") {
-        archive = local.join("package.deb");
+        archive = local.join(format!("package.{ext}"));
         let path_str = archive.to_str().unwrap().to_string();
         if dry_run {
             println!("curl -fL -o {path_str} {target}");
@@ -300,73 +374,66 @@ pub fn deb_install(target: &str, noconfirm: bool, dry_run: bool) -> Result<i32, 
     } else {
         path = target.to_string();
         if !std::path::Path::new(&path).is_file() {
-            return Err(RunnerError(format!("deb package not found: {path}")));
+            return Err(RunnerError(format!("package not found: {path}")));
         }
     }
 
+    let (install_cmd, repair_cmd, label) = match kind {
+        ArchiveKind::Deb => (
+            format!("dpkg -i {path}"),
+            "apt-get install -f -y".to_string(),
+            "deb",
+        ),
+        ArchiveKind::Rpm => {
+            if downloader::command_exists("dnf") {
+                (format!("dnf install -y {path}"), String::new(), "rpm/dnf")
+            } else {
+                (format!("rpm -Uvh {path}"), String::new(), "rpm")
+            }
+        }
+        ArchiveKind::Arch => (format!("pacman -U {path}"), String::new(), "arch"),
+    };
+    let inner = if repair_cmd.is_empty() {
+        install_cmd
+    } else {
+        format!("{install_cmd} && {repair_cmd}")
+    };
+    let display = if noconfirm && matches!(kind, ArchiveKind::Deb) {
+        inner.replace("-i ", "-i --force-confold ")
+    } else {
+        inner.clone()
+    };
     if dry_run {
-        println!("dpkg -i {path} && apt-get install -f -y");
+        println!("{display}");
         return Ok(0);
     }
 
-    // Build a command that installs and repairs dependencies.
-    let mut args: Vec<String> = vec!["-i".into(), path.clone()];
-    if noconfirm {
-        args.push("--force-confold".into());
-    }
-    let mut apt_args: Vec<String> = vec!["install".into(), "-f".into()];
-    if noconfirm {
-        apt_args.push("-y".into());
-    }
-
-    let has_sudo = std::process::Command::new("sh")
-        .arg("-c")
-        .arg("command -v dpkg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1")
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !has_sudo {
-        return Err(RunnerError(
-            "dpkg and apt-get are required to install .deb packages".into(),
-        ));
-    }
-
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
-    let elev = if needs_root {
-        Some(find_elevator()?)
+    let elev = if needs_root { Some(find_elevator()?) } else { None };
+    println!("Installing {label} package: {path}");
+    let mut spinner = downloader::Spinner::start(format!("Installing {label}"));
+    let shell_args: Vec<String> = vec!["-c".into(), display.clone()];
+    let out = match &elev {
+        Some(e) => Command::new(e).arg("sh").args(&shell_args).status(),
+        None => Command::new("sh").args(&shell_args).status(),
+    };
+    let code = match out {
+        Ok(status) => exit_code(status.code()),
+        Err(e) => {
+            spinner.stop(Some("failed to start installer"));
+            return Err(RunnerError(format!("cannot run installer: {e}")));
+        }
+    };
+    if code == 0 {
+        spinner.stop(Some("installed successfully"));
     } else {
-        None
-    };
-
-    let display = match &elev {
-        Some(e) => format!("{e} dpkg -i {path} && {e} apt-get install -f -y"),
-        None => format!("dpkg -i {path} && apt-get install -f -y"),
-    };
-    println!("{display}");
-
-    let mut shell_args: Vec<String> = vec!["-c".into()];
-    let inner = format!(
-        "dpkg -i {path} && apt-get install -f -y"
-    );
-    shell_args.push(inner);
-    if let Some(e) = elev {
-        // Run the whole thing through sudo.
-        let out = Command::new(e)
-            .arg("sh")
-            .args(&shell_args)
-            .status();
-        return match out {
-            Ok(status) => Ok(exit_code(status.code())),
-            Err(e) => Err(RunnerError(format!("cannot run dpkg: {e}"))),
-        };
+        spinner.stop(Some("install failed"));
     }
-    let out = Command::new("sh")
-        .args(&shell_args)
-        .status()
-        .map_err(|e| RunnerError(format!("cannot run dpkg: {e}")))?;
-    Ok(exit_code(out.code()))
+    Ok(code)
 }
 
+/// Install a local `.deb` (or download one from a URL) via dpkg, then resolve
+/// dependencies with apt-get. Returns the process exit code.
 pub fn show_stats(backend: &Backend) -> Result<i32, RunnerError> {
     let installed = backend
         .installed_command()

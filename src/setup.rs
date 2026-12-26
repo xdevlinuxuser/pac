@@ -237,6 +237,7 @@ pub fn render_block(config: &Config, opts: &SetupOptions, shell: Shell) -> Strin
 const SUBCOMMANDS: &str = "install add remove uninstall rm update refresh upgrade full-upgrade \
  dist-upgrade search find show info list ls installed clean autoremove prune \
  files owns check history count optional why stats doctor status aur flatpak \
+ self-update chaotic \
  setup alias config completion teardown help";
 
 fn completion_targets(config: &Config) -> Vec<String> {
