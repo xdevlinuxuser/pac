@@ -92,9 +92,7 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
         return Ok(0);
     }
 
-    if cli.opts.verbose {
-        eprintln!("[pac] running: {display}");
-    }
+    prime_and_announce(elevator.as_deref(), &display, cli.opts.verbose)?;
 
     if let Some(elev) = elevator {
         args.insert(0, program);
@@ -125,6 +123,11 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
 pub fn run_script(script: &str) -> Result<i32, RunnerError> {
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
     let elev = if needs_root { Some(find_elevator()?) } else { None };
+    let announce = match &elev {
+        Some(e) => format!("{e} sh -c {script}"),
+        None => script.to_string(),
+    };
+    prime_and_announce(elev.as_deref(), &announce, false)?;
     let args: Vec<String> = vec!["-c".into(), script.to_string()];
     let out = match &elev {
         Some(e) => Command::new(e).arg("sh").args(&args).status(),
@@ -132,6 +135,39 @@ pub fn run_script(script: &str) -> Result<i32, RunnerError> {
     }
     .map_err(|e| RunnerError(format!("cannot run script: {e}")))?;
     Ok(exit_code(out.code()))
+}
+
+/// Prime credentials (prompting for a password first) and announce the command
+/// right before executing it. For elevated commands this ensures the password
+/// prompt appears before the "running" line.
+fn prime_and_announce(elevator: Option<&str>, display: &str, verbose: bool) -> Result<(), RunnerError> {
+    match elevator {
+        Some(e) => {
+            let is_sudo = std::path::Path::new(e)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n == "sudo")
+                .unwrap_or(false);
+            if is_sudo && io::stdin().is_terminal() {
+                let status = Command::new(e)
+                    .arg("-v")
+                    .status()
+                    .map_err(|err| RunnerError(format!("cannot run sudo: {err}")))?;
+                if !status.success() {
+                    return Err(RunnerError(
+                        "authentication cancelled or failed".into(),
+                    ));
+                }
+            }
+            eprintln!("[pac] running: {display}");
+        }
+        None => {
+            if verbose {
+                eprintln!("[pac] running: {display}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn verb_for(cmd: &PackageCommand) -> &'static str {
@@ -411,6 +447,11 @@ fn archive_install_kind(
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
     let elev = if needs_root { Some(find_elevator()?) } else { None };
     println!("Installing {label} package: {path}");
+    let announce = match &elev {
+        Some(e) => format!("{e} sh -c {display}"),
+        None => display.clone(),
+    };
+    prime_and_announce(elev.as_deref(), &announce, false)?;
     let mut spinner = downloader::Spinner::start(format!("Installing {label}"));
     let shell_args: Vec<String> = vec!["-c".into(), display.clone()];
     let out = match &elev {

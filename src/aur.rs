@@ -6,8 +6,52 @@ use std::process::Command;
 
 use crate::downloader::{self, Spinner};
 
-/// Search the AUR RPC for `term` and print Name, Version, Votes, Description.
-pub fn search(term: &str) -> Result<(), String> {
+pub fn chaotic_enabled() -> bool {
+    std::path::Path::new("/etc/pacman.d/chaotic.conf").exists()
+}
+
+/// Ensure the Chaos-AUR repository is configured and the package DB is synced.
+pub fn ensure_chaotic() -> Result<(), String> {
+    if !downloader::command_exists("pacman") {
+        return Err("Chaotic-AUR is only available on Arch-based systems".into());
+    }
+    let conf = "[chaotic]\nSigLevel = PackageRequired\nServer = https://chaotic.cx/$arch/chaotic/packages\n";
+    let script = format!(
+        "mkdir -p /etc/pacman.d && printf '%s' '{conf}' > /etc/pacman.d/chaotic.conf && pacman -Sy"
+    );
+    crate::runner::run_script(&script).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Search the Chaos-AUR repository with pacman and print matches.
+pub fn search_chaotic(term: &str) -> Result<usize, String> {
+    if !downloader::command_exists("pacman") {
+        return Err("Chaotic-AUR is only available on Arch-based systems".into());
+    }
+    let out = Command::new("pacman")
+        .args(["-Ss", term])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    println!("Chaotic-AUR matches for '{term}':");
+    print!("{text}");
+    Ok(if text.trim().is_empty() { 0 } else { 1 })
+}
+
+/// Install a package from the Chaos-AUR repository (syncs the repo first).
+pub fn install_chaotic(pkg: &str, noconfirm: bool) -> Result<(), String> {
+    ensure_chaotic()?;
+    let flag = if noconfirm { "--noconfirm" } else { "" };
+    let code = crate::runner::run_script(&format!("pacman -S {flag} {pkg}"))
+        .map_err(|e| e.to_string())?;
+    if code != 0 {
+        return Err(format!("pacman failed to install {pkg} from Chaos-AUR"));
+    }
+    Ok(())
+}
+
+/// Search the AUR RPC and, optionally, the Chaos-AUR repository.
+pub fn search(term: &str, include_chaotic: bool) -> Result<(), String> {
     if term.trim().is_empty() {
         return Err("aur search requires a query".into());
     }
@@ -46,16 +90,31 @@ pub fn search(term: &str) -> Result<(), String> {
         }
         found += 1;
     }
-    if found == 0 {
+    if found == 0 && !include_chaotic {
         println!("No AUR packages matched '{term}'.");
+    } else if found == 0 {
+        println!("No AUR packages matched '{term}' (checking Chaos-AUR...).");
     } else {
-        println!("\n{found} result(s). Install with: pac --aur install <name>");
+        println!("\n{found} AUR result(s). Install with: pac --aur install <name>");
+    }
+    if include_chaotic {
+        search_chaotic(term)?;
     }
     Ok(())
 }
 
 /// Clone an AUR package, build it with makepkg and install the resulting package.
-pub fn install(pkg: &str, noconfirm: bool) -> Result<(), String> {
+/// When `prefer_chaotic` is set, try the Chaos-AUR repo first and fall back to
+/// building from the AUR.
+pub fn install(pkg: &str, noconfirm: bool, prefer_chaotic: bool) -> Result<(), String> {
+    if prefer_chaotic {
+        match install_chaotic(pkg, noconfirm) {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!(
+                "[pac] Chaotic-AUR install failed ({e}); falling back to building from the AUR."
+            ),
+        }
+    }
     if !downloader::command_exists("git") {
         return Err("git is required to build AUR packages".into());
     }

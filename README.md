@@ -99,8 +99,12 @@ Commands a backend cannot express fail with a clear message instead of running a
 ## AUR, .deb packages and Flatpak
 
 ```bash
-pac aur search firefox            # search the Arch User Repository (RPC)
-pac aur install some-aur-pkg      # build+install with git + makepkg (uses -si)
+pac aur search firefox            # search AUR (+ Chaos-AUR if enabled/--chaotic)
+pac aur install some-aur-pkg      # Chaos-AUR if available, else build with git+makepkg
+pac chaotic enable                # add the Chaos-AUR repo
+pac chaotic search firefox        # search Chaos-AUR
+pac chaotic install some-pkg      # install straight from Chaos-AUR
+pac --chaotic install some-pkg    # force Chaos-AUR for a normal install
 
 pac install ./package.deb         # install a local .deb (dpkg + apt-get -f install)
 pac install https://example.com/pkg.deb   # downloads, then installs the .deb
@@ -112,6 +116,7 @@ pac flatpak update
 ```
 
 - `pac --aur install <pkg>` prefers a helper (`paru`/`yay`) when present, otherwise builds natively.
+- AUR installs prefer **Chaotic-AUR** when it's enabled (or with `--chaotic`), falling back to building from the AUR with `git`+`makepkg`; `pac aur search` and `pac chaotic search` cover both sources.
 - `.deb` installs run `dpkg -i` followed by `apt-get install -f -y` to resolve dependencies; they print the full command and run through `sudo`/`doas` when not root.
 - Flatpak apps are installed from the system `flatpak` CLI (Flathub is used by default for `flatpak install`).
 - Downloads and long operations show an animated braille spinner/progress bar on stderr (curl/wget based; no TLS implementation needed).

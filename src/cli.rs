@@ -206,7 +206,10 @@ pub fn short_help() -> &'static str {
      \x20 flatpak <cmd>      Install/search/list/update flatpak apps (Flathub)
      \x20 self-update       Check GitHub Releases and update pac itself
      \x20 chaotic enable    Enable Chaos-AUR repository (Arch)
+     \x20 chaotic search T  Search Chaos-AUR
      \x20 chaotic install P Install a package from Chaos-AUR
+     \x20 aur search T      Search AUR (+ Chaos-AUR if enabled/--chaotic)
+     \x20 aur install P     Install from Chaos-AUR or build from the AUR
      \x20 install --menu    Pick packages interactively before installing\n\
      \x20 doctor              Environment health check\n\
      \x20 status              Show detected OS, backend and shell\n\n\

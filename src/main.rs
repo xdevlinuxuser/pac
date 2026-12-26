@@ -103,9 +103,12 @@ fn main() -> ExitCode {
         "aur" => match cli.args.first().map(String::as_str) {
             None | Some("list") => Ok("usage: pac aur search <term> | pac aur install <pkg> [flags]".into()),
             Some("search") => match cli.args.get(1) {
-                Some(term) => aur::search(term)
-                    .map(|_| String::new())
-                    .map_err(|e| e.to_string()),
+                Some(term) => {
+                    let include_chaotic = cli.opts.chaotic || aur::chaotic_enabled();
+                    aur::search(term, include_chaotic)
+                        .map(|_| String::new())
+                        .map_err(|e| e.to_string())
+                }
                 None => Err("aur search requires a query".into()),
             },
             Some("install") => match cli.args.get(1) {
@@ -113,7 +116,8 @@ fn main() -> ExitCode {
                     let noconfirm = cli.args[2..]
                         .iter()
                         .any(|a| a == "-y" || a == "--yes" || a == "--noconfirm");
-                    aur::install(pkg, noconfirm)
+                    let prefer_chaotic = cli.opts.chaotic || aur::chaotic_enabled();
+                    aur::install(pkg, noconfirm, prefer_chaotic)
                         .map(|_| String::new())
                         .map_err(|e| e.to_string())
                 }
@@ -325,13 +329,11 @@ fn run_package_command(
         if pkgs.is_empty() {
             return Err("chaotic install requires at least one package".into());
         }
-        ensure_chaotic()?;
-        let script = format!(
-            "pacman -S --noconfirm {}",
-            pkgs.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" ")
-        );
-        let code = runner::run_script(&script).map_err(|e| e.to_string())?;
-        return Ok(format!("chaotic install exit code: {code}"));
+        aur::ensure_chaotic()?;
+        for p in &pkgs {
+            aur::install_chaotic(p, true).map_err(|e| e.to_string())?;
+        }
+        return Ok(format!("chaotic install exit code: 0 ({} package(s))", pkgs.len()));
     }
 
     if cli.opts.menu && subcommand == "install" {
@@ -386,7 +388,8 @@ fn run_package_command(
             return Err("aur install requires a package name".into());
         }
         for p in pkgs {
-            aur::install(&p, cli.opts.yes).map_err(|e| e.to_string())?;
+            aur::install(&p, cli.opts.yes, cli.opts.chaotic || aur::chaotic_enabled())
+                .map_err(|e| e.to_string())?;
         }
         return Ok(String::new());
     }
@@ -396,43 +399,28 @@ fn run_package_command(
         .map_err(|e| e.to_string())
 }
 
-const CHAOTIC_CONF: &str = "[chaotic]\nSigLevel = PackageRequired\nServer = https://chaotic.cx/$arch/chaotic/packages\n";
-
-fn ensure_chaotic() -> Result<(), String> {
-    if !downloader::command_exists("pacman") {
-        return Err("Chaotic-AUR is only available on Arch-based systems".into());
-    }
-    let script = format!(
-        "mkdir -p /etc/pacman.d && printf '%s' '{CHAOTIC_CONF}' > /etc/pacman.d/chaotic.conf && \
-         pacman-key --recv-key 305C1E8F6B1E2B6B 2>/dev/null; pacman -Sy"
-    );
-    runner::run_script(&script).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 fn run_chaotic(cli: &Cli, _config: &Config) -> Result<String, String> {
     let sub = cli.args.first().map(String::as_str).unwrap_or("");
+    let noconfirm = cli.opts.yes;
     match sub {
         "enable" => {
-            ensure_chaotic()?;
+            aur::ensure_chaotic()?;
             Ok("Chaotic-AUR enabled (repo added and sync started).".into())
+        }
+        "search" => {
+            let term = cli.args.get(1).ok_or("chaotic search requires a query")?;
+            aur::search_chaotic(term)?;
+            Ok(String::new())
         }
         "install" => {
             let pkg = cli
                 .args
                 .get(1)
                 .ok_or("chaotic install requires a package name")?;
-            ensure_chaotic()?;
-            let noconfirm = cli.opts.yes;
-            let code = runner::run_script(&format!(
-                "pacman -S {} {}",
-                pkg,
-                if noconfirm { "--noconfirm" } else { "" }
-            ))
-            .map_err(|e| e.to_string())?;
-            Ok(format!("chaotic install exit code: {code}"))
+            aur::install_chaotic(pkg, noconfirm)?;
+            Ok(format!("installed {pkg} from Chaotic-AUR"))
         }
-        _ => Ok("usage: pac chaotic enable | pac chaotic install <pkg>".into()),
+        _ => Ok("usage: pac chaotic enable|search <term>|install <pkg>".into()),
     }
 }
 
