@@ -117,7 +117,8 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
 }
 
 /// Run a privileged shell script (used by setup/chaotic helpers), elevating
-/// when needed. Returns the exit code.
+/// when needed. Child output is streamed under the terminal lock so it can never
+/// interleave with spinner frames. Returns the exit code.
 pub fn run_script(script: &str) -> Result<i32, RunnerError> {
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
     let elev = if needs_root {
@@ -130,13 +131,19 @@ pub fn run_script(script: &str) -> Result<i32, RunnerError> {
         None => script.to_string(),
     };
     prime_and_announce(elev.as_deref(), &announce, false)?;
-    let args: Vec<String> = vec!["-c".into(), script.to_string()];
-    let out = match &elev {
-        Some(e) => Command::new(e).arg("sh").args(&args).status(),
-        None => Command::new("sh").args(&args).status(),
-    }
-    .map_err(|e| RunnerError(format!("cannot run script: {e}")))?;
-    Ok(exit_code(out.code()))
+    let cmd = match &elev {
+        Some(e) => {
+            let mut c = Command::new(e);
+            c.arg("sh").arg("-c").arg(script);
+            c
+        }
+        None => {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(script);
+            c
+        }
+    };
+    downloader::run_streaming(cmd, "Running").map_err(RunnerError)
 }
 
 /// Prime credentials (prompting for a password first) and announce the command
