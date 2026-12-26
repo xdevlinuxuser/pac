@@ -200,7 +200,7 @@ fn run_animated(program: &str, args: &[String], verb: &str) -> Result<i32, Runne
     downloader::run_streaming(cmd, verb).map_err(RunnerError)
 }
 
-fn find_elevator() -> Result<String, RunnerError> {
+pub fn find_elevator() -> Result<String, RunnerError> {
     if let Ok(bin) = std::env::var("PAC_SUDO_BIN") {
         if !bin.is_empty() {
             return Ok(bin);

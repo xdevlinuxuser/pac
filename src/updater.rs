@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::IsTerminal;
+use std::process::Command;
 
 use crate::downloader;
 
@@ -111,8 +112,30 @@ pub fn self_update(assume_yes: bool) -> Result<bool, String> {
     downloader::download(&asset.url, &tmp_str).map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let backup = exe.with_extension("bak");
-    fs::copy(&exe, &backup).map_err(|e| e.to_string())?;
-    fs::copy(&tmp, &exe).map_err(|e| e.to_string())?;
+    fs::copy(&exe, &backup).map_err(|e| format!("cannot back up current binary: {e}"))?;
+
+    // Try replacing without elevation first; fall back to sudo/doas if the
+    // install location requires root.
+    let copy_result = fs::copy(&tmp, &exe);
+    if copy_result.is_err() {
+        let elev = crate::runner::find_elevator().ok();
+        if let Some(elev) = elev {
+            let status = Command::new(&elev)
+                .arg("cp")
+                .arg(&tmp)
+                .arg(&exe)
+                .status()
+                .map_err(|e| format!("cannot run {elev}: {e}"))?;
+            if !status.success() {
+                return Err(format!("failed to install the update (exit {status})"));
+            }
+        } else {
+            return Err(format!(
+                "cannot write to {}: install pac to a writable location or run as root",
+                exe.display()
+            ));
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

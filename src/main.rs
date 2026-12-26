@@ -338,7 +338,11 @@ fn run_package_command(subcommand: &str, cli: &Cli, config: &Config) -> Result<S
                     line.trim().is_empty() || line.trim().eq_ignore_ascii_case("y")
                 })
             {
-                let _ = updater::self_update(true);
+                match updater::self_update(true) {
+                    Ok(true) => {}
+                    Ok(false) => {}
+                    Err(e) => eprintln!("[pac] self-update failed: {e}"),
+                }
             }
         }
     }
