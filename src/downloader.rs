@@ -66,14 +66,14 @@ pub fn download(url: &str, dest: &str) -> Result<(), String> {
     let mut spinner = Spinner::start(format!("Downloading {url}"));
     let status = if command_exists("curl") {
         Command::new("curl")
-            .args(["-fL", "--progress-bar", "-o", dest, url])
-            .stderr(Stdio::inherit())
+            .args(["-fL", "-s", "-o", dest, url])
+            .stderr(Stdio::null())
             .stdout(Stdio::null())
             .status()
     } else if command_exists("wget") {
         Command::new("wget")
-            .args(["-q", "--show-progress", "-O", dest, url])
-            .stderr(Stdio::inherit())
+            .args(["-q", "-O", dest, url])
+            .stderr(Stdio::null())
             .stdout(Stdio::null())
             .status()
     } else {
