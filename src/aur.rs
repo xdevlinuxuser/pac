@@ -104,17 +104,12 @@ pub fn search(term: &str, include_chaotic: bool) -> Result<(), String> {
 }
 
 /// Clone an AUR package, build it with makepkg and install the resulting package.
-/// When `prefer_chaotic` is set, try the Chaos-AUR repo first and fall back to
-/// building from the AUR.
-pub fn install(pkg: &str, noconfirm: bool, prefer_chaotic: bool) -> Result<(), String> {
-    if prefer_chaotic {
-        match install_chaotic(pkg, noconfirm) {
-            Ok(()) => return Ok(()),
-            Err(e) => eprintln!(
-                "[pac] Chaotic-AUR install failed ({e}); falling back to building from the AUR."
-            ),
-        }
-    }
+/// Chaos-AUR is tried first (silently), falling back to building from the AUR
+/// with git+makepkg when the package isn't in Chaos-AUR.
+pub fn install(pkg: &str, noconfirm: bool) -> Result<(), String> {
+    // Try Chaos-AUR first, silently. Any failure just falls through to the AUR.
+    let _ = install_chaotic(pkg, noconfirm);
+
     if !downloader::command_exists("git") {
         return Err("git is required to build AUR packages".into());
     }

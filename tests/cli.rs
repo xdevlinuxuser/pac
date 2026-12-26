@@ -557,11 +557,9 @@ fn install_falls_back_to_aur_when_package_is_not_in_repos() {
     assert!(out.status.success(), "{}", h.stderr(&out));
     let stdout = h.stdout(&out);
     assert!(
-        stdout.contains("not found in the configured repositories"),
+        stdout.contains("Installed missingpkg from AUR"),
         "{stdout}"
     );
-    assert!(stdout.contains("trying the AUR"), "{stdout}");
-    assert!(stdout.contains("Installed missingpkg from AUR"), "{stdout}");
     assert!(
         h.pacman_log().contains("MAKEPKG: -si"),
         "{}",

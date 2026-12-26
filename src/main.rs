@@ -119,8 +119,7 @@ fn main() -> ExitCode {
                     let noconfirm = cli.args[2..]
                         .iter()
                         .any(|a| a == "-y" || a == "--yes" || a == "--noconfirm");
-                    let prefer_chaotic = cli.opts.chaotic || aur::chaotic_enabled();
-                    aur::install(pkg, noconfirm, prefer_chaotic)
+                    aur::install(pkg, noconfirm)
                         .map(|_| String::new())
                         .map_err(|e| e.to_string())
                 }
@@ -416,7 +415,7 @@ fn run_package_command(subcommand: &str, cli: &Cli, config: &Config) -> Result<S
             return Err("aur install requires a package name".into());
         }
         for p in pkgs {
-            aur::install(&p, cli.opts.yes, cli.opts.chaotic || aur::chaotic_enabled())
+            aur::install(&p, cli.opts.yes)
                 .map_err(|e| e.to_string())?;
         }
         return Ok(String::new());
@@ -446,18 +445,9 @@ fn run_package_command(subcommand: &str, cli: &Cli, config: &Config) -> Result<S
                 "install failed with exit code {code}; see the error above"
             ));
         }
-        println!(
-            "[pac] not found in the configured repositories: {}",
-            missing.join(", ")
-        );
-        println!("[pac] trying the AUR (Chaotic-AUR first when enabled)...");
         for pkg in missing {
-            aur::install(
-                &pkg,
-                cli.opts.yes,
-                cli.opts.chaotic || aur::chaotic_enabled(),
-            )
-            .map_err(|e| e.to_string())?;
+            aur::install(&pkg, cli.opts.yes)
+                .map_err(|e| e.to_string())?;
         }
         return Ok(String::new());
     }
