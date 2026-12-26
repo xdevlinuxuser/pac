@@ -117,8 +117,7 @@ pub fn run(cmd: &PackageCommand, cli: &Cli, config: &Config) -> Result<i32, Runn
 }
 
 /// Run a privileged shell script (used by setup/chaotic helpers), elevating
-/// when needed. Child output is streamed under the terminal lock so it can never
-/// interleave with spinner frames. Returns the exit code.
+/// when needed. Child output goes directly to the terminal. Returns the exit code.
 pub fn run_script(script: &str) -> Result<i32, RunnerError> {
     let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
     let elev = if needs_root {
@@ -131,7 +130,7 @@ pub fn run_script(script: &str) -> Result<i32, RunnerError> {
         None => script.to_string(),
     };
     prime_and_announce(elev.as_deref(), &announce, false)?;
-    let cmd = match &elev {
+    let mut cmd = match &elev {
         Some(e) => {
             let mut c = Command::new(e);
             c.arg("sh").arg("-c").arg(script);
@@ -143,7 +142,8 @@ pub fn run_script(script: &str) -> Result<i32, RunnerError> {
             c
         }
     };
-    downloader::run_streaming(cmd, "Running").map_err(RunnerError)
+    let status = cmd.status().map_err(|e| RunnerError(format!("cannot run script: {e}")))?;
+    Ok(exit_code(status.code()))
 }
 
 /// Prime credentials (prompting for a password first) and announce the command
@@ -194,10 +194,13 @@ fn verb_for(cmd: &PackageCommand) -> &'static str {
     }
 }
 
-fn run_animated(program: &str, args: &[String], verb: &str) -> Result<i32, RunnerError> {
+fn run_animated(program: &str, args: &[String], _verb: &str) -> Result<i32, RunnerError> {
     let mut cmd = Command::new(program);
     cmd.args(args);
-    downloader::run_streaming(cmd, verb).map_err(RunnerError)
+    // Run with inherited stdout/stderr so real-time pacman/yay-like output
+    // flows straight to the terminal — no spinner, no output interception.
+    let status = cmd.status().map_err(|e| RunnerError(format!("cannot run {program}: {e}")))?;
+    Ok(exit_code(status.code()))
 }
 
 pub fn find_elevator() -> Result<String, RunnerError> {
@@ -468,7 +471,7 @@ fn archive_install_kind(
         None => display.clone(),
     };
     prime_and_announce(elev.as_deref(), &announce, false)?;
-    let cmd = match &elev {
+    let mut cmd = match &elev {
         Some(e) => {
             let mut c = Command::new(e);
             c.arg("sh").arg("-c").arg(&display);
@@ -480,9 +483,8 @@ fn archive_install_kind(
             c
         }
     };
-    let code =
-        downloader::run_streaming(cmd, &format!("Installing {label}")).map_err(RunnerError)?;
-    Ok(code)
+    let status = cmd.status().map_err(|e| RunnerError(format!("cannot run installer: {e}")))?;
+    Ok(exit_code(status.code()))
 }
 
 /// Install a local `.deb` (or download one from a URL) via dpkg, then resolve
