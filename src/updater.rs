@@ -148,30 +148,53 @@ pub fn self_update(assume_yes: bool) -> Result<bool, String> {
 }
 
 fn json_objects(text: &str) -> Vec<String> {
+    // Extract each asset object by locating "browser_download_url" markers and
+    // walking back to the enclosing braces.
     let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut depth = 0i32;
-    let mut start = None;
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'{' => {
-                if depth == 0 {
-                    start = Some(i);
-                }
-                depth += 1;
-            }
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    if let Some(s) = start {
-                        out.push(text[s..=i].to_string());
+    let marker = "browser_download_url";
+    let mut search_from = 0usize;
+    while let Some(pos) = text[search_from..].find(marker) {
+        let abs = search_from + pos;
+        // walk back to opening brace
+        let mut depth = 0i32;
+        let mut open = None;
+        for i in (0..abs).rev() {
+            match text.as_bytes()[i] {
+                b'}' => depth += 1,
+                b'{' => {
+                    if depth == 0 {
+                        open = Some(i);
+                        break;
                     }
-                    start = None;
+                    depth -= 1;
                 }
+                _ => {}
             }
-            _ => {}
         }
+        // walk forward to closing brace
+        let mut depth = 0i32;
+        let mut close = None;
+        for i in abs..text.len() {
+            match text.as_bytes()[i] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let (Some(o), Some(c)) = (open, close) {
+            out.push(text[o..=c].to_string());
+        }
+        search_from = abs + marker.len();
     }
+    // Deduplicate
+    out.sort();
+    out.dedup();
     out
 }
 
