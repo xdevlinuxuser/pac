@@ -39,7 +39,15 @@ Anything else: `pac --backend <bin>` infers the command style from the executabl
 
 ## Install
 
-Cross-platform (any OS with Cargo):
+### One-line installer (recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xdevlinuxuser/pac/main/install.sh | sh
+```
+
+This downloads a prebuilt binary for your OS/arch (Linux x86_64 today; otherwise builds from source with cargo), installs it to `/usr/local/bin` (when run as root) or `~/.local/bin`, and runs `pac setup` to add the `apt`/`apt-get` aliases and shell completion to your rc file. Reload your shell afterwards (`source ~/.bashrc`, `. ~/.zshrc`, `. ~/.config/fish/config.fish`, or `. $PROFILE`).
+
+### Cross-platform (any OS with Cargo)
 
 ```bash
 cargo install --path .
