@@ -84,7 +84,7 @@ case ":${PATH}:" in
 esac
 
 if "$INSTALL_DIR/${BIN}" --version >/dev/null 2>&1; then
-    echo "[pac] Installed ${BIN} $("$INSTALL_DIR/${BIN}" --version) at ${INSTALL_DIR}/${BIN}"
+    echo "[pac] Installed $("$INSTALL_DIR/${BIN}" --version) at ${INSTALL_DIR}/${BIN}"
 else
     echo "[pac] Installed ${INSTALL_DIR}/${BIN}"
 fi
