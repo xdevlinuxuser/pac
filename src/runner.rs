@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::backends::{find_in_path, Backend, BackendKind, Kind, PackageCommand};
+use crate::downloader;
 use crate::cli::Cli;
 use crate::config::Config;
 use crate::optional;
@@ -277,6 +278,93 @@ pub fn show_why(backend: &Backend, package: &str) -> Result<i32, RunnerError> {
         }
     }
     Ok(0)
+}
+
+/// Install a local `.deb` (or download one from a URL) via dpkg, then resolve
+/// dependencies with apt-get. Returns the process exit code.
+pub fn deb_install(target: &str, noconfirm: bool, dry_run: bool) -> Result<i32, RunnerError> {
+    let local = std::env::temp_dir()
+        .join(format!("pac-deb-{}", std::process::id()));
+    fs::create_dir_all(&local).map_err(|e| RunnerError(e.to_string()))?;
+    let archive;
+    let path: String;
+    if target.starts_with("http://") || target.starts_with("https://") {
+        archive = local.join("package.deb");
+        let path_str = archive.to_str().unwrap().to_string();
+        if dry_run {
+            println!("curl -fL -o {path_str} {target}");
+            return Ok(0);
+        }
+        downloader::download(target, &path_str).map_err(RunnerError)?;
+        path = path_str;
+    } else {
+        path = target.to_string();
+        if !std::path::Path::new(&path).is_file() {
+            return Err(RunnerError(format!("deb package not found: {path}")));
+        }
+    }
+
+    if dry_run {
+        println!("dpkg -i {path} && apt-get install -f -y");
+        return Ok(0);
+    }
+
+    // Build a command that installs and repairs dependencies.
+    let mut args: Vec<String> = vec!["-i".into(), path.clone()];
+    if noconfirm {
+        args.push("--force-confold".into());
+    }
+    let mut apt_args: Vec<String> = vec!["install".into(), "-f".into()];
+    if noconfirm {
+        apt_args.push("-y".into());
+    }
+
+    let has_sudo = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("command -v dpkg >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !has_sudo {
+        return Err(RunnerError(
+            "dpkg and apt-get are required to install .deb packages".into(),
+        ));
+    }
+
+    let needs_root = !is_root() && std::env::var_os("PAC_NO_AUTO_SUDO").is_none();
+    let elev = if needs_root {
+        Some(find_elevator()?)
+    } else {
+        None
+    };
+
+    let display = match &elev {
+        Some(e) => format!("{e} dpkg -i {path} && {e} apt-get install -f -y"),
+        None => format!("dpkg -i {path} && apt-get install -f -y"),
+    };
+    println!("{display}");
+
+    let mut shell_args: Vec<String> = vec!["-c".into()];
+    let inner = format!(
+        "dpkg -i {path} && apt-get install -f -y"
+    );
+    shell_args.push(inner);
+    if let Some(e) = elev {
+        // Run the whole thing through sudo.
+        let out = Command::new(e)
+            .arg("sh")
+            .args(&shell_args)
+            .status();
+        return match out {
+            Ok(status) => Ok(exit_code(status.code())),
+            Err(e) => Err(RunnerError(format!("cannot run dpkg: {e}"))),
+        };
+    }
+    let out = Command::new("sh")
+        .args(&shell_args)
+        .status()
+        .map_err(|e| RunnerError(format!("cannot run dpkg: {e}")))?;
+    Ok(exit_code(out.code()))
 }
 
 pub fn show_stats(backend: &Backend) -> Result<i32, RunnerError> {

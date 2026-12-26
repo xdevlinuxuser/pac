@@ -30,6 +30,7 @@ pub enum BackendKind {
     Winget,
     Scoop,
     Choco,
+    Flatpak,
     FreeBSDPkg,
     TermuxPkg,
     Xbps,
@@ -51,6 +52,7 @@ impl BackendKind {
             BackendKind::Winget => "winget",
             BackendKind::Scoop => "scoop",
             BackendKind::Choco => "choco",
+            BackendKind::Flatpak => "flatpak",
             BackendKind::FreeBSDPkg => "pkg (FreeBSD)",
             BackendKind::TermuxPkg => "pkg (Termux)",
             BackendKind::Xbps => "xbps",
@@ -292,6 +294,7 @@ impl Backend {
             BackendKind::Apk => apk(&mut b, cmd, opts, &flags, &positionals)?,
             BackendKind::Brew => brew(&mut b, cmd, opts, &flags, &positionals)?,
             BackendKind::Winget => winget(&mut b, cmd, opts, &flags, &positionals)?,
+            BackendKind::Flatpak => flatpak(&mut b, cmd, opts, &flags, &positionals)?,
             BackendKind::Scoop => scoop(&mut b, cmd, opts, &flags, &positionals)?,
             BackendKind::Choco => choco(&mut b, cmd, opts, &flags, &positionals)?,
             BackendKind::FreeBSDPkg => freebsd_pkg(&mut b, cmd, opts, &flags, &positionals)?,
@@ -877,6 +880,66 @@ fn winget(
     Ok(())
 }
 
+fn flatpak(
+    b: &mut Builder,
+    cmd: &str,
+    o: &Options,
+    flags: &[String],
+    pos: &[String],
+) -> Result<(), CommandError> {
+    match cmd {
+        "install" => {
+            require(pos, "install requires at least one app")?;
+            b.arg("install")
+                .opt(o.yes, "--assumeyes")
+                .args(&["--noninteractive"])
+                .passthrough(flags, pos);
+            b.mutating = true;
+        }
+        "remove" => {
+            require(pos, "remove requires at least one app")?;
+            b.arg("uninstall")
+                .opt(o.yes, "--assumeyes")
+                .passthrough(flags, pos);
+            b.mutating = true;
+        }
+        "update" => {
+            b.arg("update").passthrough(flags, pos);
+            b.mutating = true;
+        }
+        "upgrade" => {
+            b.arg("update").passthrough(flags, pos);
+            b.mutating = true;
+        }
+        "search" => {
+            require(pos, "search requires a query")?;
+            b.arg("search").passthrough(flags, pos);
+        }
+        "show" => {
+            require(pos, "show requires at least one app")?;
+            b.arg("info").passthrough(flags, pos);
+        }
+        "list" => {
+            b.args(&["list"]).passthrough(flags, pos);
+        }
+        "clean" => {
+            b.arg("repair").opt(o.force || o.all, "--all").passthrough(flags, pos);
+            b.mutating = true;
+        }
+        "autoremove" => {
+            b.arg("uninstall").args(&["--unused"]).passthrough(flags, pos);
+            b.mutating = true;
+        }
+        "files" | "owns" | "check" => unsupported("flatpak", cmd)?,
+        "count" => {
+            b.args(&["list", "--app"]);
+            b.kind = Kind::Count;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
 fn scoop(
     b: &mut Builder,
     cmd: &str,
@@ -1379,6 +1442,7 @@ pub fn kind_from_name(name: &str) -> BackendKind {
         "winget" => BackendKind::Winget,
         "scoop" => BackendKind::Scoop,
         "choco" | "chocolatey" => BackendKind::Choco,
+        "flatpak" | "flatpak-builder" => BackendKind::Flatpak,
         "pkg" => {
             if is_termux() {
                 BackendKind::TermuxPkg
@@ -1413,6 +1477,7 @@ fn configured_backend(requested: &str) -> Result<Backend, CommandError> {
         ("nixos", BackendKind::Nix, "nix"),
         ("gentoo", BackendKind::Emerge, "emerge"),
         ("solus", BackendKind::Eopkg, "eopkg"),
+        ("flatpak", BackendKind::Flatpak, "flatpak"),
     ];
     if let Some((_, kind, program)) = aliases.iter().find(|(name, _, _)| *name == requested) {
         if program.is_empty() {
@@ -1422,6 +1487,15 @@ fn configured_backend(requested: &str) -> Result<Backend, CommandError> {
     }
     let kind = kind_from_name(requested);
     Ok(Backend::new(kind, requested))
+}
+
+pub fn aur_helper_available() -> Option<String> {
+    for candidate in ["paru", "yay"] {
+        if find_in_path(candidate) {
+            return Some(candidate.to_string());
+        }
+    }
+    None
 }
 
 pub fn detect_os_release() -> String {
@@ -1454,6 +1528,7 @@ fn auto_detect() -> Result<Backend, CommandError> {
             ("winget", BackendKind::Winget),
             ("scoop", BackendKind::Scoop),
             ("choco", BackendKind::Choco),
+            ("flatpak", BackendKind::Flatpak),
         ]);
     } else if cfg!(target_os = "freebsd") {
         candidates.push(("pkg", BackendKind::FreeBSDPkg));
@@ -1508,10 +1583,12 @@ fn auto_detect() -> Result<Backend, CommandError> {
             ("emerge", BackendKind::Emerge),
             ("eopkg", BackendKind::Eopkg),
             ("brew", BackendKind::Brew),
+            ("flatpak", BackendKind::Flatpak),
             ("pkg", BackendKind::FreeBSDPkg),
             ("winget", BackendKind::Winget),
             ("scoop", BackendKind::Scoop),
             ("choco", BackendKind::Choco),
+            ("flatpak", BackendKind::Flatpak),
         ]);
     }
 
@@ -1625,6 +1702,8 @@ mod tests {
             (BackendKind::Xbps, "install", &["vim"], "-S -y", &["-S", "-y", "vim"]),
             (BackendKind::Nix, "install", &["vim"], "profile install", &["profile", "install", "vim"]),
             (BackendKind::Emerge, "install", &["vim"], "", &["vim"]),
+            (BackendKind::Flatpak, "install", &["org.mozilla.firefox"], "--assumeyes --noninteractive", &["install", "--assumeyes", "--noninteractive", "org.mozilla.firefox"]),
+            (BackendKind::Flatpak, "remove", &["org.mozilla.firefox"], "--assumeyes", &["uninstall", "--assumeyes", "org.mozilla.firefox"]),
         ];
         for (kind, cmd, raw, _label, expected) in cases {
             let mut o = opts();
@@ -1674,6 +1753,16 @@ mod tests {
         assert_eq!(kind_from_name("paru"), BackendKind::Pacman);
         assert_eq!(kind_from_name("winget.exe"), BackendKind::Winget);
         assert_eq!(kind_from_name("mystery-tool"), BackendKind::Generic);
+    }
+
+    #[test]
+    fn flatpak_list_and_count() {
+        let list = translate(BackendKind::Flatpak, "list", &opts(), &[]);
+        assert_eq!(list.args, ["list"]);
+        let count = translate(BackendKind::Flatpak, "count", &opts(), &[]);
+        assert_eq!(count.args, ["list", "--app"]);
+        assert_eq!(count.kind, Kind::Count);
+        assert_eq!(kind_from_name("flatpak"), BackendKind::Flatpak);
     }
 
     #[test]

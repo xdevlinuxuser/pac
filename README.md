@@ -94,6 +94,26 @@ pac setup
 
 Commands a backend cannot express fail with a clear message instead of running a wrong command.
 
+## AUR, .deb packages and Flatpak
+
+```bash
+pac aur search firefox            # search the Arch User Repository (RPC)
+pac aur install some-aur-pkg      # build+install with git + makepkg (uses -si)
+
+pac install ./package.deb         # install a local .deb (dpkg + apt-get -f install)
+pac install https://example.com/pkg.deb   # downloads, then installs the .deb
+
+pac flatpak install org.mozilla.firefox   # Flathub (flatpak)
+pac flatpak search firefox
+pac flatpak list
+pac flatpak update
+```
+
+- `pac --aur install <pkg>` prefers a helper (`paru`/`yay`) when present, otherwise builds natively.
+- `.deb` installs run `dpkg -i` followed by `apt-get install -f -y` to resolve dependencies; they print the full command and run through `sudo`/`doas` when not root.
+- Flatpak apps are installed from the system `flatpak` CLI (Flathub is used by default for `flatpak install`).
+- Downloads and long operations show an animated braille spinner/progress bar on stderr (curl/wget based; no TLS implementation needed).
+
 ## Optional dependencies (interactive)
 
 Before installing, `pac` looks up the target's optional dependencies (pacman `Optional Deps`, apt `Recommends`/`Suggests`, dnf/zypper `Recommends`), filters out anything already installed, and asks which extras you want:

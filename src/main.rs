@@ -1,7 +1,9 @@
+mod aur;
 mod backends;
 mod cli;
 mod commands;
 mod config;
+mod downloader;
 mod optional;
 mod runner;
 mod setup;
@@ -96,6 +98,51 @@ fn main() -> ExitCode {
                 .map(|_| String::new())
                 .map_err(|e| e.to_string())
         }
+        "aur" => match cli.args.first().map(String::as_str) {
+            None | Some("list") => Ok("usage: pac aur search <term> | pac aur install <pkg> [flags]".into()),
+            Some("search") => match cli.args.get(1) {
+                Some(term) => aur::search(term)
+                    .map(|_| String::new())
+                    .map_err(|e| e.to_string()),
+                None => Err("aur search requires a query".into()),
+            },
+            Some("install") => match cli.args.get(1) {
+                Some(pkg) => {
+                    let noconfirm = cli.args[2..]
+                        .iter()
+                        .any(|a| a == "-y" || a == "--yes" || a == "--noconfirm");
+                    aur::install(pkg, noconfirm)
+                        .map(|_| String::new())
+                        .map_err(|e| e.to_string())
+                }
+                None => Err("aur install requires a package name".into()),
+            },
+            Some(other) => Err(format!("unknown aur subcommand '{other}' (use search or install)")),
+        },
+        "flatpak" => {
+            // `pac flatpak <install|search|list|update|remove> <app...>`
+            // delegates to the flatpak backend.
+            let sub = cli.args.first().map(String::as_str);
+            let mapped = match sub {
+                Some("install") => "install",
+                Some("search") => "search",
+                Some("list") => "list",
+                Some("update") | Some("upgrade") => "update",
+                Some("remove") | Some("uninstall") => "remove",
+                Some(other) => return fail(&format!("unknown flatpak subcommand '{other}'")),
+                None => return fail("usage: pac flatpak <install|search|list|update|remove> <app>"),
+            };
+            let mut flatpak_cli = cli.clone();
+            flatpak_cli.opts.backend = Some("flatpak".into());
+            flatpak_cli.args = cli.args[1..].to_vec();
+            let built = match commands::build(mapped, &flatpak_cli, &config) {
+                Ok(b) => b,
+                Err(e) => return fail(&e.to_string()),
+            };
+            runner::run(&built, &flatpak_cli, &config)
+                .map(|_| String::new())
+                .map_err(|e| e.to_string())
+        }
         "optional" => {
             let backend = match Backend::resolve(&config, &cli) {
                 Ok(b) => b,
@@ -147,15 +194,7 @@ fn main() -> ExitCode {
                 config.path.display()
             ))
         }
-        _ => {
-            let built = match commands::build(subcommand, &cli, &config) {
-                Ok(b) => b,
-                Err(e) => return fail(&e.to_string()),
-            };
-            runner::run(&built, &cli, &config)
-                .map(|_| String::new())
-                .map_err(|e| e.to_string())
-        }
+        _ => run_package_command(subcommand, &cli, &config),
     };
 
     match result {
@@ -167,6 +206,44 @@ fn main() -> ExitCode {
         }
         Err(err) => fail(&err),
     }
+}
+
+/// Default package-command dispatch, including .deb and native AUR handling.
+fn run_package_command(
+    subcommand: &str,
+    cli: &Cli,
+    config: &Config,
+) -> Result<String, String> {
+    if subcommand == "install" {
+        let deb = cli
+            .args
+            .iter()
+            .find(|a| a.ends_with(".deb") || (a.starts_with("http") && a.ends_with(".deb")));
+        if let Some(pkg) = deb {
+            let code = runner::deb_install(pkg, cli.opts.yes, cli.opts.dry_run)
+                .map_err(|e| e.to_string())?;
+            return Ok(format!("deb install exit code: {code}"));
+        }
+    }
+    if cli.opts.aur && subcommand == "install" && backends::aur_helper_available().is_none() {
+        let pkgs: Vec<String> = cli
+            .args
+            .iter()
+            .filter(|a| !a.starts_with('-'))
+            .cloned()
+            .collect();
+        if pkgs.is_empty() {
+            return Err("aur install requires a package name".into());
+        }
+        for p in pkgs {
+            aur::install(&p, cli.opts.yes).map_err(|e| e.to_string())?;
+        }
+        return Ok(String::new());
+    }
+    let built = commands::build(subcommand, cli, config).map_err(|e| e.to_string())?;
+    runner::run(&built, cli, config)
+        .map(|_| String::new())
+        .map_err(|e| e.to_string())
 }
 
 fn fail(message: &str) -> ExitCode {

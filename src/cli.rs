@@ -194,7 +194,10 @@ pub fn short_help() -> &'static str {
      \x20 history [n]         Show the backend's log (--install/--remove/--upgrade/--grep)\n\
      \x20 optional <pkg>      List optional deps / Recommends for a package\n\
      \x20 why <pkg>           Show what depends on a package\n\
-     \x20 stats               Installed counts, orphans and cache size\n\
+     \x20 stats               Installed counts, orphans and cache size
+     \x20 aur search <t>     Search the Arch User Repository
+     \x20 aur install <pkg>  Build/install an AUR package with git+makepkg
+     \x20 flatpak <cmd>      Install/search/list/update flatpak apps (Flathub)\n\
      \x20 doctor              Environment health check\n\
      \x20 status              Show detected OS, backend and shell\n\n\
      Shell config setup:\n\
