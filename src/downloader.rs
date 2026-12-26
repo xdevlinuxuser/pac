@@ -2,63 +2,164 @@
 //! Uses curl or wget for the actual transfer (HTTPS needs TLS, which we avoid
 //! implementing) and draws a braille spinner + progress on stderr.
 
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+/// Serializes terminal writes (spinner frames and child output) so one stream
+/// never overwrites the middle of a line written by the other.
+static TERMINAL: Mutex<()> = Mutex::new(());
+
 pub struct Spinner {
-    running: bool,
+    stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
+    finished: bool,
+    interactive: bool,
 }
 
 impl Spinner {
     pub fn start(message: impl Into<String>) -> Self {
         let message = message.into();
+        let interactive = io::stderr().is_terminal();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
         let msg = message;
-        let handle = thread::spawn(move || {
-            let mut i = 0usize;
-            loop {
-                let frame = FRAMES[i % FRAMES.len()];
-                eprint!("\r\x1b[36m{frame}\x1b[0m {msg}");
-                let _ = io::stderr().flush();
-                thread::sleep(Duration::from_millis(80));
-                i += 1;
-            }
-        });
+        let handle = if interactive {
+            Some(thread::spawn(move || {
+                let mut i = 0usize;
+                while !flag.load(Ordering::Relaxed) {
+                    let frame = FRAMES[i % FRAMES.len()];
+                    {
+                        let _guard = TERMINAL.lock();
+                        eprint!("\r\x1b[36m{frame}\x1b[0m {msg}");
+                        let _ = io::stderr().flush();
+                    }
+                    thread::sleep(Duration::from_millis(80));
+                    i += 1;
+                }
+            }))
+        } else {
+            None
+        };
         Self {
-            running: true,
-            handle: Some(handle),
+            stop,
+            handle,
+            finished: false,
+            interactive,
         }
     }
 
     pub fn stop(&mut self, final_msg: Option<&str>) {
-        if !self.running {
+        if self.finished {
             return;
         }
-        self.running = false;
+        self.finished = true;
+        self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
-            // thread is in an infinite loop; abort by leaking is not possible in std,
-            // so we just detach and overwrite the line instead.
-            let _ = h;
+            let _ = h.join();
         }
-        if let Some(m) = final_msg {
-            eprint!("\r\x1b[2K\x1b[32m✓\x1b[0m {m}\n");
-        } else {
-            eprint!("\r\x1b[2K");
+        if self.interactive {
+            let _guard = TERMINAL.lock();
+            match final_msg {
+                Some(m) => eprint!("\r\x1b[2K\x1b[32m✓\x1b[0m {m}\n"),
+                None => eprint!("\r\x1b[2K"),
+            }
+            let _ = io::stderr().flush();
+        } else if let Some(m) = final_msg {
+            eprintln!("✓ {m}");
         }
-        let _ = io::stderr().flush();
     }
 }
 
 impl Drop for Spinner {
     fn drop(&mut self) {
-        if self.running {
+        if !self.finished {
             self.stop(None);
         }
     }
+}
+
+/// Run a command while streaming its stdout/stderr to the terminal and drawing
+/// `verb` with a spinner. Child output is relayed line-by-line under the same
+/// terminal lock the spinner uses, so progress lines never land mid-frame.
+pub fn run_streaming(mut cmd: Command, verb: &str) -> Result<i32, String> {
+    let mut spinner = Spinner::start(verb);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            spinner.stop(Some("failed to start"));
+            return Err(format!("cannot run {verb}: {e}"));
+        }
+    };
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "child has no stdout".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "child has no stderr".to_string())?;
+    let interactive = io::stderr().is_terminal();
+    let out_handle = thread::spawn(move || relay(stdout, false, interactive));
+    let err_handle = thread::spawn(move || relay(stderr, true, interactive));
+
+    let status = match child.wait() {
+        Ok(status) => status,
+        Err(e) => {
+            spinner.stop(Some("failed"));
+            return Err(format!("cannot wait for {verb}: {e}"));
+        }
+    };
+    let _ = out_handle.join();
+    let _ = err_handle.join();
+
+    let code = exit_code(status.code());
+    let final_msg = if code == 0 {
+        format!("{verb} done")
+    } else {
+        "failed".to_string()
+    };
+    spinner.stop(Some(&final_msg));
+    Ok(code)
+}
+
+fn relay<R: Read>(reader: R, to_stderr: bool, clear: bool) {
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        if !line.ends_with('\n') {
+            line.push('\n');
+        }
+        let _guard = TERMINAL.lock();
+        // Clear any spinner frame before writing the child's line so the two
+        // never share a row.
+        if clear {
+            eprint!("\r\x1b[2K");
+        }
+        if to_stderr {
+            let _ = io::stderr().write_all(line.as_bytes());
+            let _ = io::stderr().flush();
+        } else {
+            let _ = io::stdout().write_all(line.as_bytes());
+            let _ = io::stdout().flush();
+        }
+    }
+}
+
+fn exit_code(code: Option<i32>) -> i32 {
+    code.unwrap_or(1)
 }
 
 /// Download `url` to `dest` using curl/wget, with an animated progress indicator.
@@ -122,5 +223,13 @@ mod tests {
     fn command_exists_finds_sh() {
         assert!(command_exists("sh"));
         assert!(!command_exists("definitely-not-a-real-binary-xyz"));
+    }
+
+    #[test]
+    fn run_streaming_returns_child_exit_code() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo out; echo err >&2; exit 7"]);
+        let code = run_streaming(cmd, "Testing").unwrap();
+        assert_eq!(code, 7);
     }
 }

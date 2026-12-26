@@ -4,7 +4,7 @@
 use std::fs;
 use std::process::Command;
 
-use crate::downloader::{self, Spinner};
+use crate::downloader;
 
 pub fn chaotic_enabled() -> bool {
     std::path::Path::new("/etc/pacman.d/chaotic.conf").exists()
@@ -125,38 +125,36 @@ pub fn install(pkg: &str, noconfirm: bool, prefer_chaotic: bool) -> Result<(), S
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| e.to_string())?;
 
-    let mut spinner = Spinner::start(format!("Cloning {pkg} from AUR"));
-    let clone = Command::new("git")
-        .args([
-            "clone",
-            "--depth",
-            "1",
-            &format!("https://aur.archlinux.org/{pkg}.git"),
-            work.to_str().unwrap(),
-        ])
-        .status();
-    let clone_msg = if clone.as_ref().map(|s| s.success()).unwrap_or(false) {
-        format!("Cloned {pkg}")
-    } else {
-        "clone failed".to_string()
-    };
-    spinner.stop(Some(&clone_msg));
-    if !clone.map(|s| s.success()).unwrap_or(false) {
-        let _ = fs::remove_dir_all(&work);
-        return Err(format!("failed to clone {pkg} from AUR"));
+    let mut clone_cmd = Command::new("git");
+    clone_cmd.args([
+        "clone",
+        "--depth",
+        "1",
+        &format!("https://aur.archlinux.org/{pkg}.git"),
+        work.to_str().unwrap(),
+    ]);
+    match downloader::run_streaming(clone_cmd, &format!("Cloning {pkg} from AUR")) {
+        Ok(0) => {}
+        Ok(_) => {
+            let _ = fs::remove_dir_all(&work);
+            return Err(format!("failed to clone {pkg} from AUR"));
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&work);
+            return Err(e);
+        }
     }
 
-    let mut makepkg_args = vec!["-si"];
+    let mut makepkg_args = vec!["-si".to_string()];
     if noconfirm {
-        makepkg_args.push("--noconfirm");
+        makepkg_args.push("--noconfirm".to_string());
     }
-    let status = Command::new("makepkg")
-        .args(&makepkg_args)
-        .current_dir(&work)
-        .status()
-        .map_err(|e| e.to_string())?;
+    let mut mk = Command::new("makepkg");
+    mk.args(&makepkg_args).current_dir(&work);
+    let status =
+        downloader::run_streaming(mk, &format!("Building {pkg}")).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(&work);
-    if !status.success() {
+    if status != 0 {
         return Err(format!("makepkg failed for {pkg}"));
     }
     println!("[pac] Installed {pkg} from AUR.");

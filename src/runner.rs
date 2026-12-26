@@ -188,18 +188,9 @@ fn verb_for(cmd: &PackageCommand) -> &'static str {
 }
 
 fn run_animated(program: &str, args: &[String], verb: &str) -> Result<i32, RunnerError> {
-    let mut spinner = downloader::Spinner::start(verb);
-    let out = Command::new(program)
-        .args(args)
-        .status()
-        .map_err(|e| RunnerError(format!("cannot run {program}: {e}")))?;
-    let code = exit_code(out.code());
-    if code == 0 {
-        spinner.stop(Some(&format!("{verb} done")));
-    } else {
-        spinner.stop(Some("failed"));
-    }
-    Ok(code)
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    downloader::run_streaming(cmd, verb).map_err(RunnerError)
 }
 
 fn find_elevator() -> Result<String, RunnerError> {
@@ -470,24 +461,20 @@ fn archive_install_kind(
         None => display.clone(),
     };
     prime_and_announce(elev.as_deref(), &announce, false)?;
-    let mut spinner = downloader::Spinner::start(format!("Installing {label}"));
-    let shell_args: Vec<String> = vec!["-c".into(), display.clone()];
-    let out = match &elev {
-        Some(e) => Command::new(e).arg("sh").args(&shell_args).status(),
-        None => Command::new("sh").args(&shell_args).status(),
-    };
-    let code = match out {
-        Ok(status) => exit_code(status.code()),
-        Err(e) => {
-            spinner.stop(Some("failed to start installer"));
-            return Err(RunnerError(format!("cannot run installer: {e}")));
+    let cmd = match &elev {
+        Some(e) => {
+            let mut c = Command::new(e);
+            c.arg("sh").arg("-c").arg(&display);
+            c
+        }
+        None => {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(&display);
+            c
         }
     };
-    if code == 0 {
-        spinner.stop(Some("installed successfully"));
-    } else {
-        spinner.stop(Some("install failed"));
-    }
+    let code =
+        downloader::run_streaming(cmd, &format!("Installing {label}")).map_err(RunnerError)?;
     Ok(code)
 }
 
